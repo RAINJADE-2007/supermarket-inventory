@@ -5,14 +5,13 @@ namespace
 bool isValidText(const std::string& text) 
 {
     bool hasVisibleChar = false;
-    for (std::string::size_type i = 0; i < text.size(); ++i) 
+    for (char c : text)
     {
-        char c = text[i];
         if (c == '\t' || c == '\r' || c == '\n') 
         {
             return false;
         }
-        if (c != ' ') 
+        if (c != ' ' && c != '\f' && c != '\v')
         {
             hasVisibleChar = true;
         }
@@ -37,6 +36,16 @@ bool isValidAmount(int amount)
 
 } 
 
+bool isValidProduct(const Product& product)
+{
+    return isValidText(product.id)
+        && isValidText(product.name)
+        && isValidText(product.category)
+        && isValidPrice(product.priceFen)
+        && isValidAmount(product.stock)
+        && isValidAmount(product.warningStock);
+}
+
 Status findById(const ProductList& list, const std::string& id, int& index) 
 {
     if (!isValidList(list) || !isValidText(id)) {
@@ -56,13 +65,7 @@ Status findById(const ProductList& list, const std::string& id, int& index)
 
 Status addProduct(ProductList& list, const Product& product) 
 {
-    if (!isValidList(list)
-        || !isValidText(product.id)
-        || !isValidText(product.name)
-        || !isValidText(product.category)
-        || !isValidPrice(product.priceFen)
-        || !isValidAmount(product.stock)
-        || !isValidAmount(product.warningStock))
+    if (!isValidList(list) || !isValidProduct(product))
     {
         return Status::InvalidInput;
     }
