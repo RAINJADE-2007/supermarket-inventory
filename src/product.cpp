@@ -19,9 +19,20 @@ bool isValidText(const std::string& text)
     }
     return hasVisibleChar;
 }
+
 bool isValidList(const ProductList& list) 
 {
     return list.size >= 0 && list.size <= MAX_PRODUCTS;
+}
+
+bool isValidPrice(long long priceFen)
+{
+    return priceFen >= 0 && priceFen <= MAX_PRICE_FEN;
+}
+
+bool isValidAmount(int amount)
+{
+    return amount >= 0 && amount <= MAX_STOCK;
 }
 
 } 
@@ -45,9 +56,31 @@ Status findById(const ProductList& list, const std::string& id, int& index)
 
 Status addProduct(ProductList& list, const Product& product) 
 {
-    (void)list;
-    (void)product;
-    return Status::NotImplemented;
+    if (!isValidList(list)
+        || !isValidText(product.id)
+        || !isValidText(product.name)
+        || !isValidText(product.category)
+        || !isValidPrice(product.priceFen)
+        || !isValidAmount(product.stock)
+        || !isValidAmount(product.warningStock))
+    {
+        return Status::InvalidInput;
+    }
+
+    int existing = 0;
+    if (findById(list, product.id, existing) == Status::Ok)
+    {
+        return Status::DuplicateId;
+    }
+
+    if (list.size >= MAX_PRODUCTS)
+    {
+        return Status::CapacityExceeded;
+    }
+
+    list.data[list.size] = product;
+    ++list.size;
+    return Status::Ok;
 }
 
 
@@ -55,11 +88,25 @@ Status updateProductInfo(ProductList& list, const std::string& id,
                          const std::string& name, const std::string& category,
                          long long priceFen, int warningStock) 
 {
-    (void)list;
-    (void)id;
-    (void)name;
-    (void)category;
-    (void)priceFen;
-    (void)warningStock;
-    return Status::NotImplemented;
+    if (!isValidText(name)
+        || !isValidText(category)
+        || !isValidPrice(priceFen)
+        || !isValidAmount(warningStock))
+    {
+        return Status::InvalidInput;
+    }
+
+    int index = 0;
+    Status status = findById(list, id, index);
+    if (status != Status::Ok)
+    {
+        return status;
+    }
+
+    Product& target = list.data[index];
+    target.name = name;
+    target.category = category;
+    target.priceFen = priceFen;
+    target.warningStock = warningStock;
+    return Status::Ok;
 }
