@@ -135,14 +135,11 @@ void printStatistics(const Statistics& value) {
     std::cout << " 元\n";
 }
 
-bool reportStatus(Status status, const std::string& task) {
+bool reportStatus(Status status) {
     switch (status) {
         case Status::Ok:
             std::cout << "操作成功。\n";
             return true;
-        case Status::NotImplemented:
-            std::cout << "尚未实现：" << task << "。请填写对应 TODO。\n";
-            break;
         case Status::NotFound:
             std::cout << "没有找到该编号的商品。\n";
             break;
@@ -179,7 +176,7 @@ bool readProductFields(Product& product, bool includeStock) {
 }
 
 void showMenu() {
-    std::cout << "\n===== 超市库存管理 · 待填写框架 =====\n"
+    std::cout << "\n===== 超市商品库存管理系统 =====\n"
               << " 1. 新增商品（人工输入）\n"
               << " 2. 修改商品名称、类别、价格和预警值\n"
               << " 3. 按编号查询\n"
@@ -205,7 +202,6 @@ int main() {
     const ConsoleOutputUtf8 consoleOutput;
 #endif
     ProductList list; // 整个系统唯一的商品表，传给所有业务函数。
-    std::cout << "这是可编译的程序大纲。业务函数尚未填写，调用后会提示 TODO。\n";
 
     while (true) {
         showMenu();
@@ -221,25 +217,24 @@ int main() {
             case 1: {
                 Product product;
                 if (!readProductFields(product, true)) return 0;
-                reportStatus(addProduct(list, product), "A2 addProduct");
+                reportStatus(addProduct(list, product));
                 break;
             }
             case 2: {
                 Product product;
                 if (!readProductFields(product, false)) return 0;
                 reportStatus(updateProductInfo(list, product.id, product.name,
-                             product.category, product.priceFen, product.warningStock),
-                             "A3 updateProductInfo");
+                             product.category, product.priceFen, product.warningStock));
                 break;
             }
             case 3: {
                 std::string id;
                 int index = -1;
                 if (!readText("商品编号：", id)) return 0;
-                if (reportStatus(findById(list, id, index), "A1 findById")) {
+                if (reportStatus(findById(list, id, index))) {
                     // 返回 Ok 时，模块必须保证 index 位于有效数据范围内。
                     if (index >= 0 && index < list.size) printProduct(list.data[index]);
-                    else std::cout << "接口错误：findById 返回了无效下标，请检查 A1。\n";
+                    else std::cout << "无法显示该商品，商品记录位置无效。\n";
                 }
                 break;
             }
@@ -250,14 +245,14 @@ int main() {
                 if (!readText("商品编号：", id)
                     || !readNumber("操作数量：", quantity)) return 0;
                 if (choice == 4)
-                    reportStatus(stockIn(list, id, quantity), "B1 stockIn");
+                    reportStatus(stockIn(list, id, quantity));
                 else
-                    reportStatus(stockOut(list, id, quantity), "B2 stockOut");
+                    reportStatus(stockOut(list, id, quantity));
                 break;
             }
             case 6: {
                 std::vector<Product> result;
-                if (reportStatus(findLowStock(list, result), "B3 findLowStock"))
+                if (reportStatus(findLowStock(list, result)))
                     printProducts(result);
                 break;
             }
@@ -269,7 +264,7 @@ int main() {
                 const Status status = choice == 7
                     ? queryByName(list, text, result)
                     : queryByCategory(list, text, result);
-                if (reportStatus(status, choice == 7 ? "C1 queryByName" : "C2 queryByCategory"))
+                if (reportStatus(status))
                     printProducts(result);
                 break;
             }
@@ -279,25 +274,24 @@ int main() {
                 if (!readNumber("排序字段：1=价格，2=库存：", key)
                     || !readNumber("排序方向：1=升序，0=降序：", order)) return 0;
                 if ((key != 1 && key != 2) || (order != 0 && order != 1)) {
-                    reportStatus(Status::InvalidInput, "排序选项");
+                    reportStatus(Status::InvalidInput);
                     break;
                 }
                 std::vector<Product> result;
                 if (reportStatus(sortProducts(list, key == 1 ? SortKey::Price : SortKey::Stock,
-                                              order == 1, result), "C3 sortProducts"))
+                                              order == 1, result)))
                     printProducts(result);
                 break;
             }
             case 10: {
                 Statistics result;
-                if (reportStatus(calculateStatistics(list, result), "C4 calculateStatistics"))
+                if (reportStatus(calculateStatistics(list, result)))
                     printStatistics(result);
                 break;
             }
             case 11: {
                 std::vector<CategoryStatistics> result;
-                if (reportStatus(calculateCategoryStatistics(list, result),
-                                 "C5 calculateCategoryStatistics")) {
+                if (reportStatus(calculateCategoryStatistics(list, result))) {
                     if (result.empty()) std::cout << "当前没有商品类别。\n";
                     for (const CategoryStatistics& item : result) {
                         std::cout << "类别：" << item.category << '\n';
@@ -311,15 +305,15 @@ int main() {
                 std::string filename;
                 if (!readText("文件路径（示例 data/sample_products.txt）：", filename)) return 0;
                 if (choice == 12)
-                    reportStatus(loadFromFile(list, filename), "D1 loadFromFile");
+                    reportStatus(loadFromFile(list, filename));
                 else
-                    reportStatus(saveToFile(list, filename), "D2 saveToFile");
+                    reportStatus(saveToFile(list, filename));
                 break;
             }
             case 14: {
                 int count = 0;
                 if (!readNumber("追加随机商品的数量：", count)) return 0;
-                reportStatus(generateRandomProducts(list, count), "D3 generateRandomProducts");
+                reportStatus(generateRandomProducts(list, count));
                 break;
             }
             case 15:
