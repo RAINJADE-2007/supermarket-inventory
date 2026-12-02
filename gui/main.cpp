@@ -1,0 +1,1234 @@
+#ifndef UNICODE
+#define UNICODE
+#define _UNICODE
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#include <windows.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <dwmapi.h>
+#include <gdiplus.h>
+
+#include "surface.h"
+#include "inventory.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <initializer_list>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+const COLORREF canvas = RGB(21, 23, 26);
+const COLORREF sidebarBase = RGB(25, 27, 30);
+const COLORREF panelBase = RGB(28, 31, 35);
+const COLORREF tableBase = RGB(28, 31, 35);
+const COLORREF tableStripe = RGB(32, 35, 39);
+const COLORREF tableHeader = RGB(36, 40, 44);
+const COLORREF ink = RGB(233, 237, 240);
+const COLORREF muted = RGB(163, 173, 181);
+const COLORREF border = RGB(52, 58, 64);
+const COLORREF accent = RGB(169, 206, 208);
+const COLORREF amber = RGB(234, 180, 134);
+const COLORREF chartTrack = RGB(50, 57, 63);
+const COLORREF chartColors[] = {RGB(169, 206, 208), RGB(134, 172, 178),
+                              RGB(111, 148, 156), RGB(96, 128, 137)};
+constexpr UINT_PTR reflectionTimer = 1;
+
+enum ControlId {
+    overview = 101, products, alerts, reports,
+    importFile, saveFile, sampleFile, addItem, editItem, receiveStock, issueStock,
+    randomItems, searchField, categoryField, inventoryTable
+};
+
+const wchar_t* const windowClass = L"SupermarketInventoryDashboard";
+
+std::wstring wide(const std::string& input) {
+    if (input.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, input.data(),
+                                         static_cast<int>(input.size()), nullptr, 0);
+    if (size <= 0) return {};
+    std::wstring result(size, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, input.data(), static_cast<int>(input.size()), &result[0], size);
+    return result;
+}
+
+std::string utf8(const std::wstring& input) {
+    if (input.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, input.data(),
+                                         static_cast<int>(input.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return {};
+    std::string result(size, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, input.data(), static_cast<int>(input.size()), &result[0], size,
+                        nullptr, nullptr);
+    return result;
+}
+
+std::wstring readText(HWND control) {
+    const int size = GetWindowTextLengthW(control);
+    std::wstring text(size + 1, L'\0');
+    text.resize(GetWindowTextW(control, &text[0], size + 1));
+    return text;
+}
+
+bool readInteger(HWND control, long long maximum, long long& value) {
+    std::wistringstream stream(readText(control));
+    if (!(stream >> value) || value < 0 || value > maximum) return false;
+    stream >> std::ws;
+    return stream.eof();
+}
+
+const wchar_t* statusText(Status status) {
+    switch (status) {
+        case Status::Ok: return L"操作成功";
+        case Status::NotFound: return L"找不到该商品。";
+        case Status::DuplicateId: return L"商品编号已存在，请换一个编号。";
+        case Status::InvalidInput: return L"输入或文件内容无效，请检查字段与数值范围。";
+        case Status::CapacityExceeded: return L"商品表容量或库存数量超过上限。";
+        case Status::InsufficientStock: return L"当前库存不足，无法出库。";
+        case Status::FileError: return L"无法打开、读取、写入或替换该文件。";
+    }
+    return L"操作失败。";
+}
+
+std::wstring number(long long value) {
+    std::wstring text = std::to_wstring(value);
+    for (int position = static_cast<int>(text.size()) - 3; position > 0; position -= 3) {
+        text.insert(position, 1, L',');
+    }
+    return text;
+}
+
+std::wstring money(long long fen, bool symbol = true) {
+    const std::wstring decimals = std::to_wstring(fen % 100 + 100).substr(1);
+    return (symbol ? L"¥ " : L"") + number(fen / 100) + L"." + decimals;
+}
+
+RECT area(int x, int y, int width, int height) {
+    return {x, y, x + width, y + height};
+}
+
+struct Scale {
+    UINT dpi = 96;
+
+    int pixels(int value) const { return MulDiv(value, dpi, 96); }
+    int logical(int value) const { return MulDiv(value, 96, dpi); }
+
+    RECT rect(const RECT& bounds) const {
+        return {pixels(bounds.left), pixels(bounds.top), pixels(bounds.right), pixels(bounds.bottom)};
+    }
+
+    void place(HWND control, int x, int y, int width, int height) const {
+        const RECT bounds = rect(area(x, y, width, height));
+        MoveWindow(control, bounds.left, bounds.top, bounds.right - bounds.left,
+                   bounds.bottom - bounds.top, FALSE);
+    }
+
+    void map(HDC dc) const {
+        SetMapMode(dc, MM_ANISOTROPIC);
+        SetWindowExtEx(dc, 96, 96, nullptr);
+        SetViewportExtEx(dc, dpi, dpi, nullptr);
+    }
+};
+
+HFONT font(int pixels, int weight = FW_NORMAL, const wchar_t* name = L"Microsoft YaHei UI") {
+    return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                       DEFAULT_PITCH, name);
+}
+
+void fill(HDC dc, const RECT& bounds, COLORREF color) {
+    HBRUSH brush = CreateSolidBrush(color);
+    FillRect(dc, &bounds, brush);
+    DeleteObject(brush);
+}
+
+void styleTitleBar(HWND window) {
+    // These DWM attributes are absent from older MinGW headers.
+    constexpr DWORD immersiveDarkMode = 20;
+    constexpr DWORD captionColor = 35;
+    constexpr DWORD textColor = 36;
+    const BOOL dark = TRUE;
+    DwmSetWindowAttribute(window, immersiveDarkMode, &dark, sizeof(dark));
+    DwmSetWindowAttribute(window, captionColor, &canvas, sizeof(canvas));
+    DwmSetWindowAttribute(window, textColor, &ink, sizeof(ink));
+}
+
+Gdiplus::Color color(COLORREF value, BYTE alpha = 255) {
+    return {alpha, GetRValue(value), GetGValue(value), GetBValue(value)};
+}
+
+class DeviceCoordinates {
+public:
+    explicit DeviceCoordinates(HDC context) : dc(context), previous(SaveDC(dc)) {
+        SetMapMode(dc, MM_TEXT);
+    }
+    ~DeviceCoordinates() { RestoreDC(dc, previous); }
+
+private:
+    HDC dc;
+    int previous;
+};
+
+void capsule(HDC dc, const RECT& bounds, int radius, Gdiplus::Color top,
+             Gdiplus::Color bottom, Gdiplus::Color rim) {
+    POINT point[] = {{bounds.left, bounds.top}, {bounds.right, bounds.bottom}, {radius, 0}, {0, 0}};
+    LPtoDP(dc, point, 4);
+    const Gdiplus::RectF rect(static_cast<float>(point[0].x) + .5f,
+                              static_cast<float>(point[0].y) + .5f,
+                              static_cast<float>(point[1].x - point[0].x) - 1,
+                              static_cast<float>(point[1].y - point[0].y) - 1);
+    if (rect.Width < 2 || rect.Height < 2) return;
+    const float diameter = std::min(static_cast<float>((point[2].x - point[3].x) * 2),
+                                    std::min(rect.Width, rect.Height));
+    Gdiplus::GraphicsPath path;
+    path.AddArc(rect.X, rect.Y, diameter, diameter, 180, 90);
+    path.AddArc(rect.GetRight() - diameter, rect.Y, diameter, diameter, 270, 90);
+    path.AddArc(rect.GetRight() - diameter, rect.GetBottom() - diameter, diameter, diameter, 0, 90);
+    path.AddArc(rect.X, rect.GetBottom() - diameter, diameter, diameter, 90, 90);
+    path.CloseFigure();
+    DeviceCoordinates device(dc);
+    Gdiplus::Graphics graphics(dc);
+    graphics.ResetTransform();
+    graphics.SetPageUnit(Gdiplus::UnitPixel);
+    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    Gdiplus::LinearGradientBrush brush(rect, top, bottom, Gdiplus::LinearGradientModeVertical);
+    graphics.FillPath(&brush, &path);
+    Gdiplus::Pen stroke(rim, 1.0f);
+    graphics.DrawPath(&stroke, &path);
+}
+
+void text(HDC dc, RECT bounds, const std::wstring& value, HFONT type, COLORREF color,
+          UINT alignment = DT_LEFT) {
+    HGDIOBJ previous = SelectObject(dc, type);
+    SetTextColor(dc, color);
+    SetBkMode(dc, TRANSPARENT);
+    DrawTextW(dc, value.c_str(), -1, &bounds,
+              alignment | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(dc, previous);
+}
+
+HWND child(HWND owner, const wchar_t* type, const wchar_t* title, int id, DWORD style = 0,
+           DWORD extendedStyle = 0) {
+    return CreateWindowExW(extendedStyle, type, title, WS_CHILD | WS_VISIBLE | style,
+                           0, 0, 0, 0, owner, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                           GetModuleHandleW(nullptr), nullptr);
+}
+
+struct Form {
+    enum Mode { Add, Edit, Receive, Issue, Random };
+    Mode mode;
+    ProductList& list;
+    Product product;
+    HFONT type;
+    Scale scale;
+    std::array<HWND, 6> fields{};
+    HWND error = nullptr;
+    HBRUSH background = CreateSolidBrush(canvas);
+    HBRUSH fieldBackground = CreateSolidBrush(tableBase);
+
+    Form(Mode operation, ProductList& inventory, const Product& selected, UINT dpi)
+        : mode(operation), list(inventory), product(selected), type(font(MulDiv(15, dpi, 96))) {
+        scale.dpi = dpi;
+    }
+
+    ~Form() {
+        DeleteObject(type);
+        DeleteObject(background);
+        DeleteObject(fieldBackground);
+    }
+
+    const wchar_t* title() const {
+        switch (mode) {
+            case Add: return L"新增商品";
+            case Edit: return L"修改商品";
+            case Receive: return L"商品入库";
+            case Issue: return L"商品出库";
+            case Random: return L"随机生成商品";
+        }
+        return L"";
+    }
+
+    HWND control(HWND dialog, const wchar_t* typeName, const wchar_t* label, int id, DWORD style,
+                 int x, int y, int width, int height, DWORD extended = 0) {
+        HWND result = child(dialog, typeName, label, id, style, extended);
+        SendMessageW(result, WM_SETFONT, reinterpret_cast<WPARAM>(type), FALSE);
+        scale.place(result, x, y, width, height);
+        return result;
+    }
+
+    void initialize(HWND dialog) {
+        SetWindowTextW(dialog, title());
+        styleTitleBar(dialog);
+        int y = 24;
+        if (mode == Add || mode == Edit) {
+            const wchar_t* labels[] = {L"商品编号", L"商品名称", L"商品类别", L"单价（分）",
+                                       L"初始库存", L"预警数量"};
+            const std::wstring values[] = {wide(product.id), wide(product.name), wide(product.category),
+                                           std::to_wstring(product.priceFen), std::to_wstring(product.stock),
+                                           std::to_wstring(product.warningStock)};
+            for (int index = 0; index < 6; ++index) {
+                if (mode == Edit && index == 4) continue;
+                control(dialog, L"STATIC", labels[index], 0, SS_CENTERIMAGE, 24, y, 116, 32);
+                const DWORD editStyle = WS_TABSTOP | ES_AUTOHSCROLL |
+                    (mode == Edit && index == 0 ? ES_READONLY : 0);
+                fields[index] = control(dialog, L"EDIT", values[index].c_str(), 300 + index,
+                                        editStyle, 148, y, 246, 32, WS_EX_CLIENTEDGE);
+                y += 44;
+            }
+        } else {
+            const std::wstring subject = mode == Random
+                ? L"剩余容量 " + number(MAX_PRODUCTS - list.size) + L" 种"
+                : wide(product.id) + L"  ·  " + wide(product.name) + L"  ·  当前库存 " + number(product.stock);
+            control(dialog, L"STATIC", subject.c_str(), 0, SS_CENTERIMAGE | SS_ENDELLIPSIS,
+                    24, y, 370, 30);
+            y += 46;
+            control(dialog, L"STATIC", L"操作数量", 0, SS_CENTERIMAGE, 24, y, 116, 32);
+            fields[0] = control(dialog, L"EDIT", L"1", 300, WS_TABSTOP | ES_AUTOHSCROLL,
+                                148, y, 246, 32, WS_EX_CLIENTEDGE);
+            y += 44;
+        }
+        error = control(dialog, L"STATIC", L"", 0, 0, 24, y, 370, 42);
+        control(dialog, L"BUTTON", L"取消", IDCANCEL, BS_PUSHBUTTON | WS_TABSTOP, 216, y + 48, 82, 33);
+        control(dialog, L"BUTTON", L"确定", IDOK, BS_DEFPUSHBUTTON | WS_TABSTOP, 312, y + 48, 82, 33);
+        RECT bounds = scale.rect(area(0, 0, 418, y + 103));
+        AdjustWindowRectExForDpi(&bounds, static_cast<DWORD>(GetWindowLongPtrW(dialog, GWL_STYLE)),
+                                 FALSE, static_cast<DWORD>(GetWindowLongPtrW(dialog, GWL_EXSTYLE)), scale.dpi);
+        RECT owner{};
+        GetWindowRect(GetParent(dialog), &owner);
+        const int width = bounds.right - bounds.left;
+        const int height = bounds.bottom - bounds.top;
+        SetWindowPos(dialog, nullptr, (owner.left + owner.right - width) / 2,
+                     (owner.top + owner.bottom - height) / 2, width, height, SWP_NOZORDER);
+        const HWND first = fields[mode == Edit ? 1 : 0];
+        SetFocus(first);
+        SendMessageW(first, EM_SETSEL, 0, -1);
+    }
+
+    bool submit() {
+        Status status = Status::InvalidInput;
+        if (mode == Add || mode == Edit) {
+            long long warning = 0;
+            long long stock = product.stock;
+            if (readInteger(fields[3], MAX_PRICE_FEN, product.priceFen) &&
+                readInteger(fields[5], MAX_STOCK, warning) &&
+                (mode == Edit || readInteger(fields[4], MAX_STOCK, stock))) {
+                product.id = utf8(readText(fields[0]));
+                product.name = utf8(readText(fields[1]));
+                product.category = utf8(readText(fields[2]));
+                product.stock = static_cast<int>(stock);
+                product.warningStock = static_cast<int>(warning);
+                status = mode == Add ? addProduct(list, product)
+                    : updateProductInfo(list, product.id, product.name, product.category,
+                                        product.priceFen, product.warningStock);
+            }
+        } else {
+            long long parsed = 0;
+            if (readInteger(fields[0], MAX_STOCK, parsed) && parsed > 0) {
+                const int amount = static_cast<int>(parsed);
+                if (mode == Receive) status = stockIn(list, product.id, amount);
+                if (mode == Issue) status = stockOut(list, product.id, amount);
+                if (mode == Random) status = generateRandomProducts(list, amount);
+            }
+        }
+        if (status == Status::Ok) return true;
+        SetWindowTextW(error, statusText(status));
+        return false;
+    }
+
+    static INT_PTR CALLBACK procedure(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
+        if (message == WM_INITDIALOG) {
+            auto& form = *reinterpret_cast<Form*>(lp);
+            SetWindowLongPtrW(dialog, DWLP_USER, lp);
+            form.initialize(dialog);
+            return FALSE;
+        }
+        auto* form = reinterpret_cast<Form*>(GetWindowLongPtrW(dialog, DWLP_USER));
+        if (form && (message == WM_CTLCOLORDLG || message == WM_CTLCOLORSTATIC || message == WM_CTLCOLOREDIT)) {
+            HDC dc = reinterpret_cast<HDC>(wp);
+            const HWND child = reinterpret_cast<HWND>(lp);
+            const bool input = message == WM_CTLCOLOREDIT || child == form->fields[0];
+            SetTextColor(dc, child == form->error ? amber : ink);
+            SetBkColor(dc, input ? tableBase : canvas);
+            return reinterpret_cast<INT_PTR>(input ? form->fieldBackground : form->background);
+        }
+        if (message == WM_COMMAND) {
+            if (LOWORD(wp) == IDOK && form && form->submit()) EndDialog(dialog, IDOK);
+            if (LOWORD(wp) == IDCANCEL) EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+        return FALSE;
+    }
+
+    bool open(HWND owner, HINSTANCE instance) {
+        struct Template { DLGTEMPLATE dialog; WORD menu, windowClass, caption; };
+        Template layout{};
+        layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
+        layout.dialog.cx = 240;
+        layout.dialog.cy = 155;
+        return DialogBoxIndirectParamW(instance, &layout.dialog, owner, procedure,
+                                      reinterpret_cast<LPARAM>(this)) == IDOK;
+    }
+};
+
+class Dashboard {
+public:
+    Dashboard() = default;
+    ~Dashboard() {
+        for (HFONT type : {regular, strong, icon, controlsFont}) {
+            DeleteObject(type);
+        }
+        if (rowSpacing) ImageList_Destroy(rowSpacing);
+        DeleteObject(inputBrush);
+    }
+
+    HWND create(HINSTANCE instance, int show) {
+        appInstance = instance;
+        WNDCLASSW window{};
+        window.lpfnWndProc = dispatch;
+        window.hInstance = instance;
+        window.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        window.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        window.lpszClassName = windowClass;
+        if (!RegisterClassW(&window)) return nullptr;
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        GetMonitorInfoW(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY), &monitor);
+        const RECT desktop = monitor.rcWork;
+        scale.dpi = GetDpiForSystem();
+        const int windowWidth = std::min(scale.pixels(1270), static_cast<int>(desktop.right - desktop.left));
+        const int windowHeight = std::min(scale.pixels(850), static_cast<int>(desktop.bottom - desktop.top));
+        HWND result = CreateWindowExW(0, windowClass, L"超市商品库存管理系统",
+                                     WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                                     (desktop.left + desktop.right - windowWidth) / 2,
+                                     (desktop.top + desktop.bottom - windowHeight) / 2,
+                                     windowWidth, windowHeight, nullptr, nullptr, instance, this);
+        if (!result) return nullptr;
+        styleTitleBar(result);
+        ShowWindow(result, show);
+        UpdateWindow(result);
+        return result;
+    }
+
+private:
+    static constexpr int rail = 184;
+    static constexpr int gutter = 24;
+    static constexpr int footer = 32;
+    HWND window = nullptr;
+    HINSTANCE appInstance = nullptr;
+    std::array<HWND, inventoryTable + 1> controls{};
+    HFONT regular = font(15);
+    HFONT strong = font(16, FW_SEMIBOLD);
+    HFONT icon = font(17, FW_NORMAL, L"Segoe MDL2 Assets");
+    HFONT controlsFont = nullptr;
+    HIMAGELIST rowSpacing = nullptr;
+    HBRUSH inputBrush = CreateSolidBrush(tableBase);
+    Scale scale;
+    InventorySurface surface;
+    float lightX = 0, lightY = 0, lightAmount = 0;
+    float pointerX = 0, pointerY = 0;
+    ULONGLONG lastFrame = 0;
+    bool trackingPointer = false;
+    bool animating = false;
+    int width = 0;
+    int height = 0;
+    int page = overview;
+    int sortColumn = -1;
+    bool ascending = true;
+    bool dirty = false;
+    ProductList list;
+    Statistics totals;
+    std::vector<Product> low;
+    std::vector<Product> visible;
+    std::vector<CategoryStatistics> categories;
+    std::vector<CategoryStatistics> featured;
+    std::vector<std::string> filters;
+    std::wstring source = L"空白商品表";
+    std::wstring notice = L"就绪";
+
+    int left() const { return rail + gutter; }
+    int bodyWidth() const { return width - left() - gutter; }
+    int cardHeight() const { return height < 690 ? 85 : 101; }
+    int chartTop() const { return 103 + cardHeight() + 15; }
+    int chartHeight() const { return height < 690 ? 176 : 204; }
+    int tableTop() const { return chartTop() + (showCharts() ? chartHeight() + 15 : 0); }
+    bool showCharts() const {
+        return (page == overview || page == reports) && width >= 765 &&
+               height >= (splitToolbar() && page != reports ? 645 : 600);
+    }
+    bool splitToolbar() const { return bodyWidth() < 705; }
+    int searchWidth() const { return std::min(238, bodyWidth() - 32 - (splitToolbar() ? 140 : 510)); }
+    int cardWidth() const { return (bodyWidth() - 45) / 4; }
+    int chartWidth() const { return (bodyWidth() - 15) * 58 / 100; }
+    HWND table() const { return controls[inventoryTable]; }
+
+    static LRESULT CALLBACK dispatch(HWND handle, UINT message, WPARAM wp, LPARAM lp) {
+        auto* app = reinterpret_cast<Dashboard*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
+        if (message == WM_NCCREATE) {
+            auto* details = reinterpret_cast<CREATESTRUCTW*>(lp);
+            app = static_cast<Dashboard*>(details->lpCreateParams);
+            app->window = handle;
+            SetWindowLongPtrW(handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
+        }
+        return app ? app->handle(message, wp, lp) : DefWindowProcW(handle, message, wp, lp);
+    }
+
+    LRESULT handle(UINT message, WPARAM wp, LPARAM lp) {
+        switch (message) {
+            case WM_CREATE: scale.dpi = GetDpiForWindow(window); setup(); return 0;
+            case WM_SIZE:
+                if (wp != SIZE_MINIMIZED) layout();
+                else {
+                    stopAnimation();
+                    trackingPointer = false;
+                    lightAmount = 0;
+                }
+                return 0;
+            case WM_MOUSEMOVE:
+                moveReflection(static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)));
+                return 0;
+            case WM_MOUSELEAVE:
+                trackingPointer = false;
+                startAnimation();
+                return 0;
+            case WM_TIMER:
+                if (wp == reflectionTimer) animate();
+                return 0;
+            case WM_DPICHANGED: {
+                scale.dpi = HIWORD(wp);
+                applyControlFonts();
+                const auto& bounds = *reinterpret_cast<const RECT*>(lp);
+                SetWindowPos(window, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                             bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                layout();
+                return 0;
+            }
+            case WM_GETMINMAXINFO: {
+                auto* sizes = reinterpret_cast<MINMAXINFO*>(lp);
+                MONITORINFO monitor{};
+                monitor.cbSize = sizeof(monitor);
+                if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                    sizes->ptMinTrackSize = {std::min<long>(scale.pixels(790), monitor.rcWork.right - monitor.rcWork.left),
+                                            std::min<long>(scale.pixels(520), monitor.rcWork.bottom - monitor.rcWork.top)};
+                }
+                return 0;
+            }
+            case WM_ERASEBKGND: return 1;
+            case WM_PAINT: paint(); return 0;
+            case WM_DRAWITEM: {
+                const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+                if (item.CtlID == categoryField) drawCategory(item);
+                else drawButton(item);
+                return TRUE;
+            }
+            case WM_CTLCOLOREDIT:
+            case WM_CTLCOLORLISTBOX: {
+                HDC dc = reinterpret_cast<HDC>(wp);
+                SetTextColor(dc, ink);
+                SetBkColor(dc, tableBase);
+                return reinterpret_cast<LRESULT>(inputBrush);
+            }
+            case WM_COMMAND: command(LOWORD(wp), HIWORD(wp)); return 0;
+            case WM_NOTIFY: return notify(*reinterpret_cast<NMHDR*>(lp));
+            case WM_CLOSE:
+                if (confirmDiscard(L"退出")) DestroyWindow(window);
+                return 0;
+            case WM_DESTROY: stopAnimation(); PostQuitMessage(0); return 0;
+            default: return DefWindowProcW(window, message, wp, lp);
+        }
+    }
+
+    void setup() {
+        const wchar_t* labels[] = {L"库存总览", L"商品管理", L"低库存预警", L"分类统计",
+            L"导入文件", L"保存到文件", L"载入示例", L"＋ 新增商品", L"编辑", L"入库", L"出库", L"随机生成"};
+        for (int id = overview; id <= randomItems; ++id) {
+            controls[id] = child(window, L"BUTTON", labels[id - overview], id,
+                                 BS_OWNERDRAW | WS_TABSTOP);
+        }
+        controls[searchField] = child(window, L"EDIT", L"", searchField, WS_TABSTOP | ES_AUTOHSCROLL);
+        SendMessageW(controls[searchField], EM_SETCUEBANNER, FALSE,
+                     reinterpret_cast<LPARAM>(L"搜索名称或编号"));
+        controls[categoryField] = child(window, L"COMBOBOX", L"", categoryField, WS_TABSTOP |
+                                        CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL);
+        controls[inventoryTable] = child(window, WC_LISTVIEWW, L"", inventoryTable,
+                                         WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
+                                         LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS);
+        ListView_SetExtendedListViewStyle(table(), LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER |
+                                          LVS_EX_INFOTIP | LVS_EX_LABELTIP);
+        ListView_SetBkColor(table(), tableBase);
+        ListView_SetTextColor(table(), ink);
+        ListView_SetTextBkColor(table(), tableBase);
+        SetWindowSubclass(ListView_GetHeader(table()), headerPaint, 1,
+                          reinterpret_cast<DWORD_PTR>(this));
+        applyControlFonts();
+        rebuildColumns();
+        if (loadSample()) notice = L"已载入示例数据";
+        refreshData();
+    }
+
+    void applyControlFonts() {
+        HFONT previous = controlsFont;
+        controlsFont = font(scale.pixels(15));
+        const WPARAM handle = reinterpret_cast<WPARAM>(controlsFont);
+        for (int id = overview; id <= inventoryTable; ++id) {
+            if (controls[id]) SendMessageW(controls[id], WM_SETFONT, handle, TRUE);
+        }
+        if (table()) {
+            SendMessageW(ListView_GetHeader(table()), WM_SETFONT, handle, TRUE);
+            const HIMAGELIST spacing = ImageList_Create(1, scale.pixels(31), ILC_COLOR32, 1, 1);
+            if (spacing) {
+                ListView_SetImageList(table(), spacing, LVSIL_SMALL);
+                if (rowSpacing) ImageList_Destroy(rowSpacing);
+                rowSpacing = spacing;
+            }
+        }
+        if (controls[categoryField]) {
+            SendMessageW(controls[categoryField], CB_SETITEMHEIGHT, -1, scale.pixels(25));
+            SendMessageW(controls[categoryField], CB_SETITEMHEIGHT, 0, scale.pixels(29));
+        }
+        if (previous) DeleteObject(previous);
+    }
+
+    void layout() {
+        if (!table()) return;
+        RECT client{};
+        GetClientRect(window, &client);
+        width = scale.logical(client.right);
+        height = scale.logical(client.bottom);
+        if (width < 490 || height < 340) return;
+        const auto place = [this](HWND control, int x, int y, int w, int h) {
+            scale.place(control, x, y, w, h);
+        };
+
+        for (int id = overview; id <= reports; ++id) {
+            place(controls[id], 23, 113 + (id - overview) * 49, rail - 31, 41);
+        }
+        place(controls[importFile], width - gutter - 225, 33, 105, 38);
+        place(controls[saveFile], width - gutter - 110, 33, 110, 38);
+        place(controls[sampleFile], 25, height - 66, rail - 35, 34);
+
+        const int top = tableTop();
+        const int x = left() + 16;
+        const int right = width - gutter - 16;
+        const bool reportPage = page == reports;
+        for (int id = addItem; id <= categoryField; ++id) {
+            ShowWindow(controls[id], reportPage ? SW_HIDE : SW_SHOWNA);
+        }
+        const bool split = splitToolbar();
+        const int searchWidth = this->searchWidth();
+        const int selectCategoryX = x + searchWidth + 16;
+        const int actionsX = split ? std::min(right, x + 367) : right;
+        const int actionsY = top + (split ? 83 : 42);
+        const bool smallWindow = right - x < 400;
+        place(controls[searchField], x + 9, top + 51, std::max(65, searchWidth - 12), 23);
+        place(controls[categoryField], selectCategoryX, top + 43, 116, 270);
+        place(controls[addItem], actionsX - 94, actionsY, 94, 34);
+        place(controls[randomItems], actionsX - 177, actionsY, 75, 34);
+        place(controls[issueStock], actionsX - 232, actionsY, 47, 34);
+        place(controls[receiveStock], actionsX - 287, actionsY, 47, 34);
+        place(controls[editItem], actionsX - 342, actionsY, 47, 34);
+        if (smallWindow && !reportPage) {
+            const int actionWidth = (right - x) / 5;
+            const int ids[] = {editItem, receiveStock, issueStock, randomItems, addItem};
+            for (int i = 0; i < 5; ++i) place(controls[ids[i]], x + actionWidth * i, actionsY, actionWidth - 3, 34);
+        }
+
+        const int tableY = top + (reportPage ? 48 : split ? 130 : 89);
+        const int tableWidth = bodyWidth() - 32;
+        place(table(), x, tableY, tableWidth, std::max(30, height - footer - tableY - 39));
+        const int stockWidths[] = {14, 24, 15, 13, 11, 11, 12};
+        const int reportWidths[] = {35, 18, 20, 27};
+        const int usable = scale.pixels(tableWidth) - GetSystemMetricsForDpi(SM_CXVSCROLL, scale.dpi);
+        for (int column = 0; column < (reportPage ? 4 : 7); ++column) {
+            const int fraction = reportPage ? reportWidths[column] : stockWidths[column];
+            ListView_SetColumnWidth(table(), column, usable * fraction / 100);
+        }
+        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
+
+    void rebuildColumns() {
+        while (ListView_DeleteColumn(table(), 0)) {}
+        const wchar_t* stock[] = {L"商品编号", L"商品名称", L"类别", L"单价（元）", L"库存", L"预警值", L"库存状态"};
+        const wchar_t* report[] = {L"商品类别", L"商品种类", L"库存数量", L"库存金额（元）"};
+        for (int i = 0; i < (page == reports ? 4 : 7); ++i) {
+            LVCOLUMNW column{};
+            column.mask = LVCF_TEXT | LVCF_FMT;
+            column.pszText = const_cast<wchar_t*>(page == reports ? report[i] : stock[i]);
+            column.fmt = (page == reports ? i > 0 : i >= 3 && i <= 5) ? LVCFMT_RIGHT : LVCFMT_LEFT;
+            ListView_InsertColumn(table(), i, &column);
+        }
+    }
+
+    bool loadSample() {
+        std::array<wchar_t, 32768> executable{};
+        const DWORD size = GetModuleFileNameW(nullptr, executable.data(),
+                                             static_cast<DWORD>(executable.size()));
+        if (size == 0 || size >= executable.size()) return false;
+        const std::wstring path(executable.data(), size);
+        const auto slash = path.find_last_of(L"\\/");
+        if (loadFromFile(list, utf8(path.substr(0, slash + 1) + L"data\\sample_products.txt"))
+                != Status::Ok) return false;
+        source = L"示例数据";
+        dirty = false;
+        return true;
+    }
+
+    void refreshData() {
+        calculateStatistics(list, totals);
+        calculateCategoryStatistics(list, categories);
+        featured.resize(std::min<std::size_t>(4, categories.size()));
+        std::partial_sort_copy(categories.begin(), categories.end(), featured.begin(), featured.end(),
+                               [](const CategoryStatistics& a, const CategoryStatistics& b) {
+            if (a.totals.totalValueFen == b.totals.totalValueFen) return a.category < b.category;
+            return a.totals.totalValueFen > b.totals.totalValueFen;
+        });
+        findLowStock(list, low);
+        HWND combo = controls[categoryField];
+        const int selection = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
+        const std::string prior = selection > 0 && selection <= static_cast<int>(filters.size())
+            ? filters[selection - 1] : std::string{};
+        filters.clear();
+        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+        SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"全部类别"));
+        int restore = 0;
+        for (const auto& category : categories) {
+            filters.push_back(category.category);
+            const std::wstring label = wide(category.category);
+            SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+            if (prior == category.category) restore = static_cast<int>(filters.size());
+        }
+        SendMessageW(combo, CB_SETCURSEL, restore, 0);
+        refreshTable();
+    }
+
+    void insertRow(int row, std::initializer_list<std::wstring> cells) {
+        auto cell = cells.begin();
+        LVITEMW item{};
+        item.mask = LVIF_TEXT;
+        item.iItem = row;
+        item.pszText = const_cast<wchar_t*>(cell->c_str());
+        ListView_InsertItem(table(), &item);
+        int column = 1;
+        for (++cell; cell != cells.end(); ++cell, ++column) {
+            ListView_SetItemText(table(), row, column, const_cast<wchar_t*>(cell->c_str()));
+        }
+    }
+
+    void refreshTable() {
+        SendMessageW(table(), WM_SETREDRAW, FALSE, 0);
+        ListView_DeleteAllItems(table());
+        visible.clear();
+        if (page == reports) {
+            int row = 0;
+            for (const auto& category : categories) {
+                insertRow(row++, {wide(category.category), number(category.totals.productKinds),
+                                  number(category.totals.totalStock), money(category.totals.totalValueFen, false)});
+            }
+        } else {
+            const std::string keyword = utf8(readText(controls[searchField]));
+            const int filter = static_cast<int>(SendMessageW(controls[categoryField], CB_GETCURSEL, 0, 0));
+            std::vector<Product> candidates;
+            if (sortColumn == 3 || sortColumn == 4) {
+                sortProducts(list, sortColumn == 3 ? SortKey::Price : SortKey::Stock, ascending, candidates);
+            } else {
+                candidates.assign(list.data, list.data + list.size);
+            }
+            for (const auto& item : candidates) {
+                if (page == alerts && item.stock > item.warningStock) continue;
+                if (filter > 0 && item.category != filters[filter - 1]) continue;
+                if (!keyword.empty() && item.id != keyword && item.name.find(keyword) == std::string::npos) continue;
+                visible.push_back(item);
+            }
+            if (sortColumn >= 0 && sortColumn != 3 && sortColumn != 4) {
+                std::stable_sort(visible.begin(), visible.end(), [this](const Product& a, const Product& b) {
+                    int order = 0;
+                    switch (sortColumn) {
+                        case 0: order = a.id.compare(b.id); break;
+                        case 1: order = a.name.compare(b.name); break;
+                        case 2: order = a.category.compare(b.category); break;
+                        case 5: order = a.warningStock - b.warningStock; break;
+                        case 6: order = stockRank(a) - stockRank(b); break;
+                    }
+                    return order == 0 ? a.id < b.id : (ascending ? order < 0 : order > 0);
+                });
+            }
+            int row = 0;
+            for (const auto& item : visible) {
+                insertRow(row++, {wide(item.id), wide(item.name), wide(item.category),
+                                  money(item.priceFen, false), number(item.stock), number(item.warningStock),
+                                  stockRank(item) == 0 ? L"缺货" : stockRank(item) == 1 ? L"低库存" : L"正常"});
+            }
+        }
+        updateSelection();
+        SendMessageW(table(), WM_SETREDRAW, TRUE, 0);
+        InvalidateRect(table(), nullptr, TRUE);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+
+    static int stockRank(const Product& item) {
+        return item.stock == 0 ? 0 : (item.stock <= item.warningStock ? 1 : 2);
+    }
+
+    void updateSelection() {
+        const bool selected = page != reports && ListView_GetNextItem(table(), -1, LVNI_SELECTED) >= 0;
+        for (int id : {editItem, receiveStock, issueStock}) EnableWindow(controls[id], selected);
+    }
+
+    static LRESULT CALLBACK headerPaint(HWND header, UINT message, WPARAM wp, LPARAM lp,
+                                        UINT_PTR id, DWORD_PTR context) {
+        if (message == WM_NCDESTROY) RemoveWindowSubclass(header, headerPaint, id);
+        if (message != WM_PAINT) return DefSubclassProc(header, message, wp, lp);
+        auto& app = *reinterpret_cast<Dashboard*>(context);
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(header, &paint);
+        RECT client{};
+        GetClientRect(header, &client);
+        fill(dc, client, tableHeader);
+        const int pad = app.scale.pixels(8);
+        for (int col = 0; col < Header_GetItemCount(header); ++col) {
+            RECT rect{};
+            Header_GetItemRect(header, col, &rect);
+            wchar_t label[60]{};
+            HDITEMW item{};
+            item.mask = HDI_TEXT | HDI_FORMAT;
+            item.pszText = label;
+            item.cchTextMax = 60;
+            Header_GetItem(header, col, &item);
+            rect.left += pad;
+            rect.right -= pad;
+            const bool sorted = (item.fmt & (HDF_SORTUP | HDF_SORTDOWN)) != 0;
+            if (sorted) rect.right -= pad * 2;
+            text(dc, rect, label, app.controlsFont, sorted ? accent : muted,
+                 (item.fmt & HDF_RIGHT) ? DT_RIGHT : DT_LEFT);
+            if (sorted) {
+                RECT arrow = rect;
+                arrow.left = rect.right + 1;
+                arrow.right += pad * 2;
+                text(dc, arrow, (item.fmt & HDF_SORTUP) ? L"↑" : L"↓", app.controlsFont, accent, DT_CENTER);
+            }
+        }
+        EndPaint(header, &paint);
+        return 0;
+    }
+
+    LRESULT notify(const NMHDR& header) {
+        if (header.hwndFrom != table()) return 0;
+        if (header.code == LVN_ITEMCHANGED) updateSelection();
+        if (header.code == LVN_COLUMNCLICK && page != reports) {
+            const int column = reinterpret_cast<const NMLISTVIEW&>(header).iSubItem;
+            ascending = column != sortColumn || !ascending;
+            sortColumn = column;
+            HWND columnHeader = ListView_GetHeader(table());
+            for (int i = 0; i < Header_GetItemCount(columnHeader); ++i) {
+                HDITEMW item{};
+                item.mask = HDI_FORMAT;
+                Header_GetItem(columnHeader, i, &item);
+                item.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+                if (i == sortColumn) item.fmt |= ascending ? HDF_SORTUP : HDF_SORTDOWN;
+                Header_SetItem(columnHeader, i, &item);
+            }
+            refreshTable();
+        }
+        if (header.code == NM_DBLCLK && page != reports) openForm(Form::Edit);
+        if (header.code != NM_CUSTOMDRAW) return 0;
+        auto& draw = const_cast<NMLVCUSTOMDRAW&>(reinterpret_cast<const NMLVCUSTOMDRAW&>(header));
+        if (draw.nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+        if (draw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+            draw.clrText = ink;
+            draw.clrTextBk = draw.nmcd.dwItemSpec % 2 == 0 ? tableBase : tableStripe;
+            return CDRF_NOTIFYSUBITEMDRAW;
+        }
+        if (draw.nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) &&
+            page != reports && draw.iSubItem == 6 && draw.nmcd.dwItemSpec < visible.size()) {
+            draw.clrText = stockRank(visible[draw.nmcd.dwItemSpec]) < 2 ? amber : accent;
+        }
+        return CDRF_DODEFAULT;
+    }
+
+    void setPage(int next) {
+        if (page == next) return;
+        const bool changeColumns = page == reports || next == reports;
+        page = next;
+        if (changeColumns) {
+            sortColumn = -1;
+            rebuildColumns();
+        }
+        layout();
+        refreshTable();
+        for (int id = overview; id <= reports; ++id) InvalidateRect(controls[id], nullptr, TRUE);
+    }
+
+    bool confirmDiscard(const wchar_t* action) {
+        if (!dirty) return true;
+        const std::wstring warning = L"还有未保存的修改。确定放弃修改并" + std::wstring(action) + L"吗？";
+        return MessageBoxW(window, warning.c_str(), L"未保存的修改",
+                           MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES;
+    }
+
+    void exchangeFile(bool save) {
+        std::array<wchar_t, 32768> path{};
+        if (save) lstrcpyW(path.data(), L"库存记录.txt");
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = window;
+        dialog.lpstrFilter = L"库存文本 (*.txt;*.tsv)\0*.txt;*.tsv\0所有文件 (*.*)\0*.*\0";
+        dialog.lpstrFile = path.data();
+        dialog.nMaxFile = static_cast<DWORD>(path.size());
+        dialog.lpstrDefExt = L"txt";
+        dialog.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST |
+                       (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+        const BOOL chosen = save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog);
+        if (!chosen || (!save && !confirmDiscard(L"导入新文件"))) return;
+        const std::string location = utf8(path.data());
+        const Status status = save ? saveToFile(list, location) : loadFromFile(list, location);
+        if (status != Status::Ok) {
+            MessageBoxW(window, statusText(status), save ? L"保存失败" : L"导入失败", MB_ICONWARNING);
+            return;
+        }
+        source = path.data() + dialog.nFileOffset;
+        dirty = false;
+        notice = save ? L"数据已保存" : L"已导入库存数据";
+        refreshData();
+    }
+
+    void openForm(Form::Mode mode) {
+        Product selected;
+        if (mode != Form::Add && mode != Form::Random) {
+            const int row = ListView_GetNextItem(table(), -1, LVNI_SELECTED);
+            if (row < 0 || row >= static_cast<int>(visible.size())) return;
+            selected = visible[row];
+        }
+        Form form(mode, list, selected, scale.dpi);
+        if (!form.open(window, appInstance)) return;
+        dirty = true;
+        if (mode == Form::Add || mode == Form::Random) {
+            SetWindowTextW(controls[searchField], L"");
+            SendMessageW(controls[categoryField], CB_SETCURSEL, 0, 0);
+            if (page == alerts) setPage(products);
+        }
+        notice = std::wstring(form.title()) + L"成功";
+        refreshData();
+    }
+
+    void command(int id, int code) {
+        if ((id == searchField && code == EN_CHANGE) ||
+            (id == categoryField && code == CBN_SELCHANGE)) {
+            refreshTable();
+            return;
+        }
+        if (code != BN_CLICKED) return;
+        switch (id) {
+            case overview: case products: case alerts: case reports: setPage(id); break;
+            case addItem: openForm(Form::Add); break;
+            case editItem: openForm(Form::Edit); break;
+            case receiveStock: openForm(Form::Receive); break;
+            case issueStock: openForm(Form::Issue); break;
+            case randomItems: openForm(Form::Random); break;
+            case importFile: exchangeFile(false); break;
+            case saveFile: exchangeFile(true); break;
+            case sampleFile:
+                if (!confirmDiscard(L"载入示例")) break;
+                if (loadSample()) {
+                    notice = L"已载入示例数据";
+                    refreshData();
+                } else {
+                    MessageBoxW(window, L"请确认程序同目录下有 data\\sample_products.txt。",
+                                L"未找到示例文件", MB_ICONWARNING);
+                }
+                break;
+        }
+    }
+
+    void drawCategory(const DRAWITEMSTRUCT& draw) {
+        const bool selected = (draw.itemState & ODS_SELECTED) != 0;
+        const bool closed = (draw.itemState & ODS_COMBOBOXEDIT) != 0;
+        fill(draw.hDC, draw.rcItem, selected && !closed ? tableHeader : tableBase);
+        const unsigned index = draw.itemID;
+        std::wstring label = L"全部类别";
+        if (index > 0 && index <= filters.size()) label = wide(filters[index - 1]);
+        RECT bounds = draw.rcItem;
+        bounds.left += scale.pixels(7);
+        bounds.right -= scale.pixels(4);
+        text(draw.hDC, bounds, label, controlsFont, ink);
+        if ((draw.itemState & ODS_FOCUS) && !closed) {
+            RECT focus = draw.rcItem;
+            InflateRect(&focus, -1, -1);
+            DrawFocusRect(draw.hDC, &focus);
+        }
+    }
+
+    void moveReflection(int x, int y) {
+        pointerX = scale.logical(x);
+        pointerY = scale.logical(y);
+        if (!trackingPointer) {
+            TRACKMOUSEEVENT tracking = {sizeof(tracking), TME_LEAVE, window, 0};
+            trackingPointer = TrackMouseEvent(&tracking) != FALSE;
+            if (lightAmount == 0) {
+                lightX = pointerX;
+                lightY = pointerY;
+            }
+        }
+        startAnimation();
+    }
+
+    void startAnimation() {
+        if (animating) return;
+        lastFrame = GetTickCount64();
+        animating = SetTimer(window, reflectionTimer, 16, nullptr) != 0;
+    }
+
+    void stopAnimation() {
+        if (!animating) return;
+        KillTimer(window, reflectionTimer);
+        animating = false;
+    }
+
+    void animate() {
+        const ULONGLONG now = GetTickCount64();
+        const float elapsed = static_cast<float>(now - lastFrame);
+        lastFrame = now;
+        const float step = 1 - std::exp(-elapsed / 74);
+        const float goal = trackingPointer ? 1.0f : 0.0f;
+        lightAmount += (goal - lightAmount) * step;
+        lightX += (pointerX - lightX) * step;
+        lightY += (pointerY - lightY) * step;
+        if (std::abs(goal - lightAmount) < .012f &&
+            std::abs(pointerX - lightX) < .5f && std::abs(pointerY - lightY) < .5f) {
+            lightAmount = goal;
+            lightX = pointerX;
+            lightY = pointerY;
+            stopAnimation();
+        }
+        InvalidateRect(window, nullptr, FALSE);
+    }
+
+    void drawButton(const DRAWITEMSTRUCT& draw) {
+        const int id = static_cast<int>(draw.CtlID);
+        const bool navigation = id >= overview && id <= reports;
+        const bool onSidebar = navigation || id == sampleFile;
+        const bool primary = id == addItem || id == saveFile;
+        const bool disabled = (draw.itemState & ODS_DISABLED) != 0;
+        const bool pressed = (draw.itemState & ODS_SELECTED) != 0;
+        const bool hovered = (draw.itemState & ODS_HOTLIGHT) != 0;
+        const bool active = navigation && id == page;
+        const COLORREF base = onSidebar ? sidebarBase : id >= addItem ? panelBase : canvas;
+        fill(draw.hDC, draw.rcItem, base);
+
+        const int saved = SaveDC(draw.hDC);
+        scale.map(draw.hDC);
+        const RECT bounds = area(0, 0, scale.logical(draw.rcItem.right), scale.logical(draw.rcItem.bottom));
+        const bool keyboardFocus = (draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT);
+        constexpr int radius = 7;
+        COLORREF foreground = disabled ? RGB(119, 128, 136) : ink;
+        if (primary) {
+            foreground = RGB(18, 38, 40);
+            const COLORREF tint = pressed ? RGB(136, 179, 182) : hovered ? RGB(187, 221, 223) : accent;
+            capsule(draw.hDC, bounds, radius, color(tint), color(tint), color(ink, 72));
+        } else if (active) {
+            foreground = RGB(213, 237, 238);
+            capsule(draw.hDC, bounds, radius, color(RGB(50, 64, 68)), color(RGB(40, 52, 56)),
+                    color(RGB(88, 111, 114), 192));
+        } else if (!navigation || hovered || pressed) {
+            const COLORREF tint = hovered || pressed ? RGB(47, 53, 59) : base;
+            capsule(draw.hDC, bounds, radius, color(tint), color(tint), color(border, disabled ? 104 : 238));
+        }
+
+        if (navigation) {
+            const wchar_t* symbols[] = {L"\uE80F", L"\uE7B8", L"\uE7BA", L"\uE9D9"};
+            text(draw.hDC, area(11, 0, 22, bounds.bottom), symbols[id - overview], icon,
+                 active ? accent : muted);
+            text(draw.hDC, area(38, 0, 108, bounds.bottom), readText(draw.hwndItem),
+                 active ? strong : regular, foreground);
+        } else {
+            text(draw.hDC, bounds, readText(draw.hwndItem), regular, foreground, DT_CENTER);
+        }
+        if (keyboardFocus) {
+            RECT focus = bounds;
+            InflateRect(&focus, -3, -3);
+            const auto transparent = color(ink, 0);
+            capsule(draw.hDC, focus, radius - 2, transparent, transparent,
+                    color(primary ? RGB(35, 64, 67) : accent, 218));
+        }
+        RestoreDC(draw.hDC, saved);
+    }
+
+    void panel(const RECT& bounds, bool reactive) {
+        constexpr float corner = 12;
+        surface.box(bounds, panelBase, corner);
+        if (reactive) {
+            const float spread = 42;
+            if (lightX > bounds.left - spread && lightX < bounds.right + spread &&
+                lightY > bounds.top - spread && lightY < bounds.bottom + spread) {
+                surface.reflection(bounds, corner, lightX, lightY, lightAmount * .48f);
+            }
+        }
+        surface.outline(bounds, border, corner);
+    }
+
+    void drawCards() {
+        const int gap = 15;
+        const int blockWidth = cardWidth();
+        const wchar_t* labels[] = {L"商品种类", L"库存总量", L"库存金额", L"低库存商品"};
+        const std::wstring values[] = {number(totals.productKinds), number(totals.totalStock),
+                                      money(totals.totalValueFen), number(low.size())};
+        for (int i = 0; i < 4; ++i) {
+            const int x = left() + i * (blockWidth + gap);
+            panel(area(x, 103, blockWidth, cardHeight()), true);
+            surface.text(area(x + 16, 112, blockWidth - 29, 26), labels[i], Lettering::Small, muted);
+            const Lettering size = blockWidth < 165 || values[i].size() > 11
+                ? Lettering::CompactFigure : Lettering::Figure;
+            surface.text(area(x + 16, 139, blockWidth - 29, cardHeight() - 42), values[i], size,
+                         i == 3 && !low.empty() ? amber : ink);
+        }
+    }
+
+    void drawCharts() {
+        const int y = chartTop();
+        const int plotWidth = chartWidth();
+        const int plotX = left();
+        const int healthX = plotX + plotWidth + 15;
+        const int healthWidth = bodyWidth() - plotWidth - 15;
+        panel(area(plotX, y, plotWidth, chartHeight()), true);
+        panel(area(healthX, y, healthWidth, chartHeight()), true);
+
+        surface.text(area(plotX + 16, y + 12, plotWidth - 32, 26), L"分类库存金额", Lettering::Heading, ink);
+        surface.text(area(plotX + 16, y + 39, plotWidth - 32, 20), L"金额最高的四个类别", Lettering::Small, muted);
+        if (featured.empty()) {
+            surface.text(area(plotX + 16, y + 76, plotWidth - 32, 48), L"暂无分类数据", Lettering::Small,
+                         muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        for (unsigned i = 0; i < featured.size(); ++i) {
+            const int row = y + 65 + static_cast<int>(i) * 25;
+            const int barX = plotX + 106;
+            const int track = plotWidth - 218;
+            const long long amount = featured[i].totals.totalValueFen;
+            const long long maximum = featured[0].totals.totalValueFen;
+            const int bar = maximum == 0 ? 0 : static_cast<int>(static_cast<double>(amount) / maximum * track);
+            surface.text(area(plotX + 16, row, 82, 22), wide(featured[i].category), Lettering::Small, ink);
+            surface.box(area(barX, row + 8, track, 5), chartTrack, 3);
+            if (bar > 1) surface.box(area(barX, row + 8, bar, 5), chartColors[i], 3);
+            surface.text(area(barX + track + 9, row, 89, 22), money(amount), Lettering::Small, ink,
+                         DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+
+        surface.text(area(healthX + 16, y + 12, healthWidth - 32, 26), L"库存状态", Lettering::Heading, ink);
+        surface.text(area(healthX + 16, y + 39, healthWidth - 32, 20), L"按商品种类统计", Lettering::Small, muted);
+        const int count = totals.productKinds;
+        const int warningCount = static_cast<int>(low.size());
+        const int normal = count - warningCount;
+        const int percent = count == 0 ? 0 : (normal * 100 + count / 2) / count;
+        const bool narrow = healthWidth < 285;
+        const int size = narrow ? 77 : 86;
+        const int ringX = healthX + 20;
+        const int ringY = y + 70;
+        surface.ring(area(ringX, ringY, size, size), count == 0 ? 0 : static_cast<float>(normal) / count,
+                     count == 0 ? chartTrack : RGB(92, 72, 57), accent);
+        surface.text(area(ringX, ringY, size, size), count == 0 ? L"—" : number(percent) + L"%",
+                     Lettering::CompactFigure, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
+        const int legendX = ringX + size + 17;
+        const int legendWidth = healthX + healthWidth - legendX - 15;
+        for (int i = 0; i < 2; ++i) {
+            const int row = y + 83 + i * 29;
+            surface.box(area(legendX, row + 9, 7, 7), i == 0 ? accent : amber, 4);
+            surface.text(area(legendX + 13, row, legendWidth - 39, 24),
+                         i == 0 ? L"库存正常" : narrow ? L"低库存" : L"低库存或缺货", Lettering::Small, muted);
+            surface.text(area(legendX + legendWidth - 26, row, 26, 24),
+                         number(i == 0 ? normal : warningCount), Lettering::Body, ink,
+                         DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+    }
+
+    void drawContent() {
+        surface.clear(canvas);
+        if (width < 490 || height < 340) return;
+        surface.box(area(0, 0, rail + 4, height), sidebarBase);
+        surface.box(area(rail + 3, 0, 1, height), border, 0, .75f);
+        surface.box(area(25, 29, 37, 37), RGB(48, 65, 67), 9);
+        surface.text(area(25, 29, 37, 37), L"\uE7BF", Lettering::Icon, accent, DWRITE_TEXT_ALIGNMENT_CENTER);
+        surface.text(area(73, 27, 105, 24), L"超市库存", Lettering::Heading, ink);
+        surface.text(area(73, 51, 105, 19), L"商品管理", Lettering::Small, muted);
+        surface.box(area(25, 86, rail - 38, 1), border);
+
+        const wchar_t* titles[] = {L"库存总览", L"商品管理", L"低库存预警", L"分类统计"};
+        const wchar_t* subtitles[] = {L"库存金额、商品状态与明细", L"新增、搜索和更新商品",
+                                     L"已达到预警值的商品", L"各类别的数量和库存金额"};
+        surface.text(area(left(), 24, 330, 41), titles[page - overview], Lettering::PageTitle, ink);
+        surface.text(area(left(), 66, 330, 23), subtitles[page - overview], Lettering::Small, muted);
+        drawCards();
+        if (showCharts()) drawCharts();
+
+        const int top = tableTop();
+        const bool reportPage = page == reports;
+        const bool empty = reportPage ? categories.empty() : visible.empty();
+        panel(area(left(), top, bodyWidth(), height - footer - top - 9), false);
+        surface.text(area(left() + 16, top + 10, 230, 28),
+                     reportPage ? L"分类明细" : page == alerts ? L"待补货商品" : L"商品明细", Lettering::Heading, ink);
+        const std::wstring count = number(reportPage ? categories.size() : visible.size()) +
+                                   (reportPage ? L" 个类别" : L" 种商品");
+        surface.text(area(width - gutter - 155, top + 12, 140, 24), count, Lettering::Small, muted,
+                     DWRITE_TEXT_ALIGNMENT_TRAILING);
+        if (!reportPage) {
+            const RECT search = area(left() + 16, top + 42, searchWidth(), 34);
+            surface.outline(search, border, 7);
+        }
+        if (empty) {
+            surface.text(area(left() + 17, height - footer - 28, bodyWidth() - 34, 17),
+                         reportPage ? L"暂无分类记录" : page == alerts ? L"没有低库存商品" : L"没有匹配的商品",
+                         Lettering::Small, muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+        surface.text(area(left(), height - footer, bodyWidth() / 2, footer),
+                     source + (dirty ? L"  ·  有未保存的修改" : L""), Lettering::Small, dirty ? amber : muted);
+        surface.text(area(left() + bodyWidth() / 2, height - footer, bodyWidth() / 2, footer), notice,
+                     Lettering::Small, accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
+
+    void paint() {
+        PAINTSTRUCT info{};
+        HDC dc = BeginPaint(window, &info);
+        RECT client{};
+        GetClientRect(window, &client);
+        if (surface.begin(window, client, scale.dpi)) {
+            drawContent();
+            if (!surface.end()) InvalidateRect(window, nullptr, FALSE);
+        } else if (surface.begin(dc, client, scale.dpi)) {
+            drawContent();
+            surface.end();
+        } else {
+            fill(dc, client, canvas);
+        }
+        EndPaint(window, &info);
+    }
+};
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    const INITCOMMONCONTROLSEX controls = {sizeof(INITCOMMONCONTROLSEX), ICC_LISTVIEW_CLASSES |
+                                            ICC_STANDARD_CLASSES};
+    if (!InitCommonControlsEx(&controls)) return 1;
+    struct GraphicsRuntime {
+        ULONG_PTR token = 0;
+        ~GraphicsRuntime() { if (token) Gdiplus::GdiplusShutdown(token); }
+    } graphics;
+    Gdiplus::GdiplusStartupInput graphicsOptions;
+    if (Gdiplus::GdiplusStartup(&graphics.token, &graphicsOptions, nullptr) != Gdiplus::Ok) return 1;
+    Dashboard app;
+    HWND window = app.create(instance, show);
+    if (!window) return 1;
+    MSG message{};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (!IsDialogMessageW(window, &message)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    return static_cast<int>(message.wParam);
+}

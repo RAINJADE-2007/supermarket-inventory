@@ -1,8 +1,27 @@
 # 超市商品库存管理系统
 
-这是一个 C++11 命令行程序。它使用定长顺序表管理最多 1,000 种商品，支持人工录入、文件导入和随机生成，并提供出入库、低库存预警、查询、排序和统计。
+这是一个 C++11 商品库存管理程序，提供 Windows 桌面版和命令行版。两个版本使用相同的业务函数和 TSV 文件格式，最多管理 1,000 种商品。
 
-## 编译与运行
+## Windows 桌面版
+
+双击项目目录中的 `supermarket-desktop.exe`。左侧可切换库存总览、商品管理、低库存预警和分类统计。总览展示库存指标、分类金额和库存状态。商品表支持搜索、按类别筛选和点击表头排序。选中商品后可编辑、入库或出库。
+
+桌面版启动时会尝试读取同目录下的 `data/sample_products.txt`。可用右上角的按钮导入自己的库存文件、把变更保存到文件。载入示例、导入新文件或退出前，程序会在有未保存的修改时提示确认。
+
+桌面版支持 Windows 10（1703 及以上）和 Windows 11。仪表板使用 Direct2D 和 DirectWrite，按显示器的 DPI 实时绘制文字、图表和跟随指针的局部高光。渲染优先使用硬件加速，硬件路径不可用时回退到软件渲染。编辑框、商品表和文件对话框使用 Windows 原生控件。
+
+若需从源码构建，在项目根目录打开 PowerShell，使用 MinGW-w64 的 `g++` 和 `windres`。
+
+```powershell
+New-Item -ItemType Directory -Path build -Force | Out-Null
+windres -I gui -i gui/windows.rc -o build/inventory-resource.o
+g++ -O2 -std=c++11 -Wall -Wextra -Wpedantic -municode -mwindows -Iinclude gui/main.cpp gui/surface.cpp src/product.cpp src/stock.cpp src/query.cpp src/data_io.cpp build/inventory-resource.o -o supermarket-desktop.exe -lcomctl32 -lcomdlg32 -lgdi32 -lgdiplus -ldwmapi -ld2d1 -ldwrite
+.\supermarket-desktop.exe
+```
+
+库存管理与图表分区参考 SuperMarketPro，局部高光参考 liquid-glass-webgl。 [SuperMarketPro](https://github.com/Mohamed-H7/SuperMarket-Management-System-Cpp#widgets) · [liquid-glass-webgl](https://github.com/martin65536/liquid-glass-webgl)
+
+## 命令行版编译与运行
 
 在项目根目录执行以下命令。使用支持 C++11 的 `g++`，源码和文本数据采用 UTF-8。
 
@@ -22,7 +41,7 @@ g++ -std=c++11 -Wall -Wextra -Wpedantic -Iinclude src/main.cpp src/product.cpp s
 ./supermarket
 ```
 
-## 菜单
+## 命令行菜单
 
 | 选项 | 功能 |
 | --- | --- |
@@ -71,6 +90,8 @@ id	name	category	price_fen	stock	warning_stock
 | 路径 | 职责 |
 | --- | --- |
 | `include/inventory.h` | 商品结构、顺序表、状态和业务接口 |
+| `gui/main.cpp` | Windows 库存窗口、图表、商品表和操作对话框 |
+| `gui/surface.cpp` | 设备像素渲染、文字绘制和面板高光 |
 | `src/main.cpp` | 命令行菜单、输入和结果显示 |
 | `src/product.cpp` | 商品字段校验、编号查找、新增和修改 |
 | `src/stock.cpp` | 入库、出库和低库存预警 |
