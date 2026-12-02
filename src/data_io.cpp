@@ -1,7 +1,6 @@
 #include "inventory.h"
 
 #include <cstdio>
-#include <cstdlib>
 #include <climits>
 #include <fstream>
 #include <random>
@@ -26,22 +25,6 @@ bool isBlank(const std::string& value) {
         }
     }
     return true;
-}
-
-bool isValidTextField(const std::string& value) {
-    return !isBlank(value)
-        && value.find('\t') == std::string::npos
-        && value.find('\r') == std::string::npos
-        && value.find('\n') == std::string::npos;
-}
-
-bool isValidProduct(const Product& product) {
-    return isValidTextField(product.id)
-        && isValidTextField(product.name)
-        && isValidTextField(product.category)
-        && product.priceFen >= 0 && product.priceFen <= MAX_PRICE_FEN
-        && product.stock >= 0 && product.stock <= MAX_STOCK
-        && product.warningStock >= 0 && product.warningStock <= MAX_STOCK;
 }
 
 bool parseNonNegativeInteger(const std::string& field, long long& value) {
@@ -70,28 +53,59 @@ bool splitFields(const std::string& line, std::vector<std::string>& fields) {
     }
 }
 
-bool replaceFile(const std::string& temporaryName, const std::string& filename) {
 #ifdef _WIN32
-    return MoveFileExA(temporaryName.c_str(), filename.c_str(),
+using NativePath = std::wstring;
+#else
+using NativePath = std::string;
+#endif
+
+bool toNativePath(const std::string& filename, NativePath& path) {
+    if (isBlank(filename) || filename.find('\0') != std::string::npos) return false;
+
+#ifdef _WIN32
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                         filename.c_str(), -1, nullptr, 0);
+    if (size == 0) return false;
+    path.resize(size);
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, filename.c_str(), -1,
+                            &path[0], size) == 0) return false;
+    path.pop_back();
+#else
+    path = filename;
+#endif
+    return true;
+}
+
+bool replaceFile(const NativePath& temporaryName, const NativePath& filename) {
+#ifdef _WIN32
+    return MoveFileExW(temporaryName.c_str(), filename.c_str(),
                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
     return std::rename(temporaryName.c_str(), filename.c_str()) == 0;
 #endif
 }
 
-std::string makeTemporaryName(const std::string& filename, std::mt19937& engine) {
+void removeTemporaryFile(const NativePath& filename) {
+#ifdef _WIN32
+    DeleteFileW(filename.c_str());
+#else
+    std::remove(filename.c_str());
+#endif
+}
+
+NativePath makeTemporaryName(const NativePath& filename, std::mt19937& engine) {
     std::uniform_int_distribution<unsigned long long> suffix(0, ULLONG_MAX);
-    std::ostringstream name;
-    name << filename << ".tmp." << suffix(engine);
-    return name.str();
+    const std::string extension = ".tmp." + std::to_string(suffix(engine));
+    return filename + NativePath(extension.begin(), extension.end());
 }
 
 } // namespace
 
 Status loadFromFile(ProductList& list, const std::string& filename) {
-    if (filename.empty() || isBlank(filename)) return Status::InvalidInput;
+    NativePath path;
+    if (!toNativePath(filename, path)) return Status::InvalidInput;
 
-    std::ifstream input(filename.c_str(), std::ios::binary);
+    std::ifstream input(path.c_str(), std::ios::binary);
     if (!input.is_open()) return Status::FileError;
 
     std::string line;
@@ -140,8 +154,8 @@ Status loadFromFile(ProductList& list, const std::string& filename) {
 }
 
 Status saveToFile(const ProductList& list, const std::string& filename) {
-    if (list.size < 0 || list.size > MAX_PRODUCTS
-        || filename.empty() || isBlank(filename)) {
+    NativePath path;
+    if (list.size < 0 || list.size > MAX_PRODUCTS || !toNativePath(filename, path)) {
         return Status::InvalidInput;
     }
 
@@ -153,10 +167,10 @@ Status saveToFile(const ProductList& list, const std::string& filename) {
 
     std::random_device seed;
     std::mt19937 engine(seed());
-    std::string temporaryName;
+    NativePath temporaryName;
     std::ofstream output;
     for (int attempt = 0; attempt < 10 && !output.is_open(); ++attempt) {
-        temporaryName = makeTemporaryName(filename, engine);
+        temporaryName = makeTemporaryName(path, engine);
         std::ifstream existing(temporaryName.c_str(), std::ios::binary);
         if (existing.good()) continue;
         output.open(temporaryName.c_str(),
@@ -176,12 +190,12 @@ Status saveToFile(const ProductList& list, const std::string& filename) {
     output.close();
     writeSucceeded = writeSucceeded && !output.fail();
     if (!writeSucceeded) {
-        std::remove(temporaryName.c_str());
+        removeTemporaryFile(temporaryName);
         return Status::FileError;
     }
 
-    if (!replaceFile(temporaryName, filename)) {
-        std::remove(temporaryName.c_str());
+    if (!replaceFile(temporaryName, path)) {
+        removeTemporaryFile(temporaryName);
         return Status::FileError;
     }
     return Status::Ok;
