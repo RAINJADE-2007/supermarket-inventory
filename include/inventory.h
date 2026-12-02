@@ -4,8 +4,7 @@
 #include <string>
 #include <vector>
 
-// 两人共用的接口。先约定接口，再分别填写各自的 .cpp 文件。
-// 商品必须保存在下面的顺序表中；vector 只用于返回查询结果。
+// 商品存放在顺序表中，查询和排序通过 vector 返回结果副本。
 constexpr int MAX_PRODUCTS = 1000;
 constexpr int MAX_STOCK = 1000000;
 constexpr long long MAX_PRICE_FEN = 100000000;
@@ -26,7 +25,6 @@ struct ProductList {
 
 enum class Status {
     Ok,
-    NotImplemented,                 // TODO 占位专用，不代表业务操作成功
     NotFound,
     DuplicateId,
     InvalidInput,
@@ -53,10 +51,11 @@ struct CategoryStatistics {
 // 2. index/result 等输出参数，仅在返回 Ok 时有效。
 // 3. 输入不合法或失败时，保留原商品表；查询/统计/排序不修改原表。
 // 4. 查询成功但没有匹配项时，返回 Ok，并给出空结果。
-// 5. 字符串不允许为空或仅空格，不能包含制表符、回车或换行。
+// 5. 商品文本字段不能全为空白，也不能包含制表符、回车或换行。
 // 6. 价格范围为 0..MAX_PRICE_FEN；库存及预警值范围为 0..MAX_STOCK。
 
 // ========== 第1人：商品管理 src/product.cpp，A1—A3 ==========
+bool isValidProduct(const Product& product);
 Status findById(const ProductList& list, const std::string& id, int& index);
 Status addProduct(ProductList& list, const Product& product);
 Status updateProductInfo(ProductList& list, const std::string& id,
@@ -80,6 +79,7 @@ Status calculateCategoryStatistics(const ProductList& list,
                                   std::vector<CategoryStatistics>& result);
 
 // ========== 第2人：文件与随机数据 src/data_io.cpp，D1—D3 ==========
+// 文件路径使用 UTF-8 编码。
 // 文件导入：全部读取和校验成功后，替换当前商品表；失败时保留原表。
 Status loadFromFile(ProductList& list, const std::string& filename);
 Status saveToFile(const ProductList& list, const std::string& filename);
