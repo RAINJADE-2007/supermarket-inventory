@@ -31,18 +31,22 @@ bool InventorySurface::initialize() {
     }
 
     const wchar_t* const ui = L"Microsoft YaHei UI";
-    const wchar_t* const numbers = L"Segoe UI";
+    const wchar_t* const numbers = L"Arial Narrow";
     const wchar_t* const faces[] = {ui, ui, ui, ui, numbers, numbers, L"Segoe MDL2 Assets"};
-    const float points[] = {13, 15, 16, 30, 28, 21, 16};
+    const float points[] = {13, 15, 16, 29, 33, 22, 16};
     const DWRITE_FONT_WEIGHT weights[] = {DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-        DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_NORMAL};
+        DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_BOLD,
+        DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL};
 
     for (unsigned i = 0; i < formats.size(); ++i) {
         auto& format = formats[i];
         if (format) continue;
+        const DWRITE_FONT_STRETCH stretch = i == static_cast<unsigned>(Lettering::PageTitle) ||
+            i == static_cast<unsigned>(Lettering::Figure) ||
+            i == static_cast<unsigned>(Lettering::CompactFigure)
+                ? DWRITE_FONT_STRETCH_CONDENSED : DWRITE_FONT_STRETCH_NORMAL;
         if (FAILED(writing->CreateTextFormat(faces[i], nullptr, weights[i], DWRITE_FONT_STYLE_NORMAL,
-                                           DWRITE_FONT_STRETCH_NORMAL, points[i], L"zh-CN",
+                                           stretch, points[i], L"zh-CN",
                                            format.GetAddressOf()))) return false;
         format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -144,6 +148,34 @@ void InventorySurface::outline(const RECT& bounds, COLORREF stroke, float radius
     brush->SetColor(shade(stroke, opacity));
     target->DrawRoundedRectangle(D2D1::RoundedRect(rectangle(bounds), radius, radius), brush.Get(), 1);
 }
+
+void InventorySurface::hazard(const RECT& bounds, COLORREF stripe, COLORREF background) {
+    if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) return;
+    brush->SetColor(shade(background));
+    target->FillRectangle(rectangle(bounds), brush.Get());
+    target->PushAxisAlignedClip(rectangle(bounds), D2D1_ANTIALIAS_MODE_ALIASED);
+    brush->SetColor(shade(stripe));
+    const float height = static_cast<float>(bounds.bottom - bounds.top);
+    Microsoft::WRL::ComPtr<ID2D1PathGeometry> geometry;
+    Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+    if (SUCCEEDED(drawing->CreatePathGeometry(geometry.GetAddressOf())) &&
+        SUCCEEDED(geometry->Open(sink.GetAddressOf()))) {
+        for (float x = static_cast<float>(bounds.left) - height; x < bounds.right; x += 13) {
+            sink->BeginFigure(D2D1::Point2F(x, static_cast<float>(bounds.bottom)),
+                              D2D1_FIGURE_BEGIN_FILLED);
+            const D2D1_POINT_2F points[] = {
+                D2D1::Point2F(x + 5, static_cast<float>(bounds.bottom)),
+                D2D1::Point2F(x + 5 + height, static_cast<float>(bounds.top)),
+                D2D1::Point2F(x + height, static_cast<float>(bounds.top))
+            };
+            sink->AddLines(points, 3);
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        }
+        if (SUCCEEDED(sink->Close())) target->FillGeometry(geometry.Get(), brush.Get());
+    }
+    target->PopAxisAlignedClip();
+}
+
 
 void InventorySurface::reflection(const RECT& bounds, float radius, float x, float y, float strength) {
     if (!light || strength < .003f) return;

@@ -12,7 +12,6 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
-#include <gdiplus.h>
 
 #include "surface.h"
 #include "inventory.h"
@@ -27,20 +26,23 @@
 
 namespace {
 
-const COLORREF canvas = RGB(21, 23, 26);
-const COLORREF sidebarBase = RGB(25, 27, 30);
-const COLORREF panelBase = RGB(28, 31, 35);
-const COLORREF tableBase = RGB(28, 31, 35);
-const COLORREF tableStripe = RGB(32, 35, 39);
-const COLORREF tableHeader = RGB(36, 40, 44);
-const COLORREF ink = RGB(233, 237, 240);
-const COLORREF muted = RGB(163, 173, 181);
-const COLORREF border = RGB(52, 58, 64);
-const COLORREF accent = RGB(169, 206, 208);
-const COLORREF amber = RGB(234, 180, 134);
-const COLORREF chartTrack = RGB(50, 57, 63);
-const COLORREF chartColors[] = {RGB(169, 206, 208), RGB(134, 172, 178),
-                              RGB(111, 148, 156), RGB(96, 128, 137)};
+const COLORREF canvas = RGB(218, 221, 224);
+const COLORREF sidebarBase = RGB(25, 27, 29);
+const COLORREF panelBase = RGB(255, 255, 255);
+const COLORREF tableBase = RGB(255, 255, 255);
+const COLORREF tableStripe = RGB(242, 243, 244);
+const COLORREF tableHeader = RGB(255, 255, 255);
+const COLORREF ink = RGB(25, 27, 29);
+const COLORREF muted = RGB(80, 88, 92);
+const COLORREF border = RGB(25, 27, 29);
+const COLORREF accent = RGB(255, 200, 0);
+const COLORREF amber = RGB(255, 200, 0);
+const COLORREF danger = RGB(179, 18, 27);
+const COLORREF sideInk = RGB(241, 243, 244);
+const COLORREF sideMuted = RGB(164, 174, 180);
+const COLORREF chartTrack = RGB(225, 229, 230);
+const COLORREF chartColors[] = {RGB(25, 27, 29), RGB(255, 200, 0),
+                              RGB(80, 88, 92), RGB(179, 18, 27)};
 constexpr UINT_PTR reflectionTimer = 1;
 
 enum ControlId {
@@ -156,54 +158,10 @@ void styleTitleBar(HWND window) {
     constexpr DWORD immersiveDarkMode = 20;
     constexpr DWORD captionColor = 35;
     constexpr DWORD textColor = 36;
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(window, immersiveDarkMode, &dark, sizeof(dark));
+    const BOOL light = FALSE;
+    DwmSetWindowAttribute(window, immersiveDarkMode, &light, sizeof(light));
     DwmSetWindowAttribute(window, captionColor, &canvas, sizeof(canvas));
     DwmSetWindowAttribute(window, textColor, &ink, sizeof(ink));
-}
-
-Gdiplus::Color color(COLORREF value, BYTE alpha = 255) {
-    return {alpha, GetRValue(value), GetGValue(value), GetBValue(value)};
-}
-
-class DeviceCoordinates {
-public:
-    explicit DeviceCoordinates(HDC context) : dc(context), previous(SaveDC(dc)) {
-        SetMapMode(dc, MM_TEXT);
-    }
-    ~DeviceCoordinates() { RestoreDC(dc, previous); }
-
-private:
-    HDC dc;
-    int previous;
-};
-
-void capsule(HDC dc, const RECT& bounds, int radius, Gdiplus::Color top,
-             Gdiplus::Color bottom, Gdiplus::Color rim) {
-    POINT point[] = {{bounds.left, bounds.top}, {bounds.right, bounds.bottom}, {radius, 0}, {0, 0}};
-    LPtoDP(dc, point, 4);
-    const Gdiplus::RectF rect(static_cast<float>(point[0].x) + .5f,
-                              static_cast<float>(point[0].y) + .5f,
-                              static_cast<float>(point[1].x - point[0].x) - 1,
-                              static_cast<float>(point[1].y - point[0].y) - 1);
-    if (rect.Width < 2 || rect.Height < 2) return;
-    const float diameter = std::min(static_cast<float>((point[2].x - point[3].x) * 2),
-                                    std::min(rect.Width, rect.Height));
-    Gdiplus::GraphicsPath path;
-    path.AddArc(rect.X, rect.Y, diameter, diameter, 180, 90);
-    path.AddArc(rect.GetRight() - diameter, rect.Y, diameter, diameter, 270, 90);
-    path.AddArc(rect.GetRight() - diameter, rect.GetBottom() - diameter, diameter, diameter, 0, 90);
-    path.AddArc(rect.X, rect.GetBottom() - diameter, diameter, diameter, 90, 90);
-    path.CloseFigure();
-    DeviceCoordinates device(dc);
-    Gdiplus::Graphics graphics(dc);
-    graphics.ResetTransform();
-    graphics.SetPageUnit(Gdiplus::UnitPixel);
-    graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    Gdiplus::LinearGradientBrush brush(rect, top, bottom, Gdiplus::LinearGradientModeVertical);
-    graphics.FillPath(&brush, &path);
-    Gdiplus::Pen stroke(rim, 1.0f);
-    graphics.DrawPath(&stroke, &path);
 }
 
 void text(HDC dc, RECT bounds, const std::wstring& value, HFONT type, COLORREF color,
@@ -262,6 +220,10 @@ struct Form {
         HWND result = child(dialog, typeName, label, id, style, extended);
         SendMessageW(result, WM_SETFONT, reinterpret_cast<WPARAM>(type), FALSE);
         scale.place(result, x, y, width, height);
+        if (id >= 300 && id < 306) {
+            SetWindowSubclass(result, inputProcedure, 1,
+                              reinterpret_cast<DWORD_PTR>(this));
+        }
         return result;
     }
 
@@ -313,35 +275,127 @@ struct Form {
         SendMessageW(first, EM_SETSEL, 0, -1);
     }
 
+    bool validateField(int index) {
+        if (mode == Edit && index == 0) return true;
+        if (mode == Add || mode == Edit) {
+            if (index < 3) {
+                const std::wstring value = readText(fields[index]);
+                bool visible = false;
+                for (wchar_t character : value) {
+                    if (character == L'\t' || character == L'\r' || character == L'\n') {
+                        return reject(index, L"不能包含制表符、回车或换行。\n");
+                    }
+                    if (character != L' ' && character != L'\f' && character != L'\v')
+                        visible = true;
+                }
+                if (!visible) return reject(index, L"此项不能为空或只包含空白字符。\n");
+                if (index == 0) {
+                    int existing = -1;
+                    const Status status = findById(list, utf8(value), existing);
+                    if (status == Status::Ok)
+                        return reject(index, statusText(Status::DuplicateId));
+                    if (status != Status::NotFound)
+                        return reject(index, statusText(status));
+                }
+            } else {
+                long long maximum = index == 3 ? MAX_PRICE_FEN : MAX_STOCK;
+                const std::wstring label = index == 3 ? L"单价" :
+                    index == 4 ? L"初始库存" : L"预警数量";
+                long long value = 0;
+                if (!readInteger(fields[index], maximum, value)) {
+                    return reject(index, label + L"请输入 0 到 " + number(maximum) + L" 之间的整数。\n");
+                }
+            }
+        } else {
+            long long maximum = MAX_STOCK;
+            if (mode == Receive) maximum = MAX_STOCK - product.stock;
+            if (mode == Issue) maximum = product.stock;
+            if (mode == Random) maximum = std::min(MAX_PRODUCTS, MAX_PRODUCTS - list.size);
+            long long value = 0;
+            if (maximum < 1) {
+                const std::wstring reason = mode == Random
+                    ? L"商品表已满，无法继续生成商品。\n"
+                    : mode == Issue ? L"当前库存为 0，无法出库。\n"
+                                    : L"库存已达上限，无法继续入库。\n";
+                return reject(index, reason);
+            }
+            if (!readInteger(fields[index], maximum, value) || value < 1) {
+                const std::wstring label = mode == Random ? L"生成数量" :
+                    mode == Issue ? L"出库数量" : L"入库数量";
+                return reject(index, label + L"请输入 1 到 " + number(maximum) + L" 之间的整数。\n");
+            }
+        }
+        SetWindowTextW(error, L"");
+        return true;
+    }
+
+    bool reject(int index, const std::wstring& message) {
+        SetWindowTextW(error, message.c_str());
+        SetFocus(fields[index]);
+        SendMessageW(fields[index], EM_SETSEL, 0, -1);
+        return false;
+    }
+
+    bool validateAll() {
+        for (int index = 0; index < static_cast<int>(fields.size()); ++index) {
+            if (!fields[index] || (mode == Edit && index == 0)) continue;
+            if (!validateField(index)) return false;
+        }
+        return true;
+    }
+
+    void enterField(int index, HWND dialog) {
+        if (!validateField(index)) return;
+        for (int next = index + 1; next < static_cast<int>(fields.size()); ++next) {
+            if (fields[next] && !(mode == Edit && next == 0)) {
+                SetFocus(fields[next]);
+                SendMessageW(fields[next], EM_SETSEL, 0, -1);
+                return;
+            }
+        }
+        if (submit()) EndDialog(dialog, IDOK);
+    }
+
     bool submit() {
+        if (!validateAll()) return false;
         Status status = Status::InvalidInput;
         if (mode == Add || mode == Edit) {
             long long warning = 0;
             long long stock = product.stock;
-            if (readInteger(fields[3], MAX_PRICE_FEN, product.priceFen) &&
-                readInteger(fields[5], MAX_STOCK, warning) &&
-                (mode == Edit || readInteger(fields[4], MAX_STOCK, stock))) {
-                product.id = utf8(readText(fields[0]));
-                product.name = utf8(readText(fields[1]));
-                product.category = utf8(readText(fields[2]));
-                product.stock = static_cast<int>(stock);
-                product.warningStock = static_cast<int>(warning);
-                status = mode == Add ? addProduct(list, product)
-                    : updateProductInfo(list, product.id, product.name, product.category,
-                                        product.priceFen, product.warningStock);
-            }
+            readInteger(fields[3], MAX_PRICE_FEN, product.priceFen);
+            readInteger(fields[5], MAX_STOCK, warning);
+            if (mode == Add) readInteger(fields[4], MAX_STOCK, stock);
+            if (mode == Add) product.id = utf8(readText(fields[0]));
+            product.name = utf8(readText(fields[1]));
+            product.category = utf8(readText(fields[2]));
+            product.stock = static_cast<int>(stock);
+            product.warningStock = static_cast<int>(warning);
+            status = mode == Add ? addProduct(list, product)
+                : updateProductInfo(list, product.id, product.name, product.category,
+                                    product.priceFen, product.warningStock);
         } else {
             long long parsed = 0;
-            if (readInteger(fields[0], MAX_STOCK, parsed) && parsed > 0) {
-                const int amount = static_cast<int>(parsed);
-                if (mode == Receive) status = stockIn(list, product.id, amount);
-                if (mode == Issue) status = stockOut(list, product.id, amount);
-                if (mode == Random) status = generateRandomProducts(list, amount);
-            }
+            readInteger(fields[0], MAX_STOCK, parsed);
+            const int amount = static_cast<int>(parsed);
+            if (mode == Receive) status = stockIn(list, product.id, amount);
+            if (mode == Issue) status = stockOut(list, product.id, amount);
+            if (mode == Random) status = generateRandomProducts(list, amount);
         }
         if (status == Status::Ok) return true;
         SetWindowTextW(error, statusText(status));
         return false;
+    }
+
+    static LRESULT CALLBACK inputProcedure(HWND control, UINT message, WPARAM wp, LPARAM lp,
+                                           UINT_PTR subclass, DWORD_PTR reference) {
+        auto* form = reinterpret_cast<Form*>(reference);
+        if (message == WM_KEYDOWN && wp == VK_RETURN) {
+            form->enterField(static_cast<int>(GetDlgCtrlID(control) - 300), GetParent(control));
+            return 0;
+        }
+        if (message == WM_NCDESTROY)
+            RemoveWindowSubclass(control, inputProcedure, subclass);
+        return DefSubclassProc(control, message, wp, lp);
     }
 
     static INT_PTR CALLBACK procedure(HWND dialog, UINT message, WPARAM wp, LPARAM lp) {
@@ -361,6 +415,10 @@ struct Form {
             return reinterpret_cast<INT_PTR>(input ? form->fieldBackground : form->background);
         }
         if (message == WM_COMMAND) {
+            if (LOWORD(wp) >= 300 && LOWORD(wp) < 306 && HIWORD(wp) == EN_CHANGE && form) {
+                SetWindowTextW(form->error, L"");
+                return TRUE;
+            }
             if (LOWORD(wp) == IDOK && form && form->submit()) EndDialog(dialog, IDOK);
             if (LOWORD(wp) == IDCANCEL) EndDialog(dialog, IDCANCEL);
             return TRUE;
@@ -419,7 +477,7 @@ public:
     }
 
 private:
-    static constexpr int rail = 184;
+    static constexpr int rail = 248;
     static constexpr int gutter = 24;
     static constexpr int footer = 32;
     HWND window = nullptr;
@@ -448,6 +506,7 @@ private:
     Statistics totals;
     std::vector<Product> low;
     std::vector<Product> visible;
+    int outOfStockCount = 0;
     std::vector<CategoryStatistics> categories;
     std::vector<CategoryStatistics> featured;
     std::vector<std::string> filters;
@@ -456,8 +515,10 @@ private:
 
     int left() const { return rail + gutter; }
     int bodyWidth() const { return width - left() - gutter; }
-    int cardHeight() const { return height < 690 ? 85 : 101; }
-    int chartTop() const { return 103 + cardHeight() + 15; }
+    int cardHeight() const { return height < 690 ? 106 : 126; }
+    int cardTop() const { return 168; }
+    bool showCards() const { return page == overview || page == reports; }
+    int chartTop() const { return showCards() ? cardTop() + cardHeight() + 15 : cardTop(); }
     int chartHeight() const { return height < 690 ? 176 : 204; }
     int tableTop() const { return chartTop() + (showCharts() ? chartHeight() + 15 : 0); }
     bool showCharts() const {
@@ -466,7 +527,37 @@ private:
     }
     bool splitToolbar() const { return bodyWidth() < 705; }
     int searchWidth() const { return std::min(238, bodyWidth() - 32 - (splitToolbar() ? 140 : 510)); }
-    int cardWidth() const { return (bodyWidth() - 45) / 4; }
+    int figureWidth(const std::wstring& value) const {
+        HDC dc = GetDC(window);
+        if (!dc) return static_cast<int>(value.size()) * 20;
+        HFONT measureFont = font(scale.pixels(44), FW_BOLD, L"Arial Narrow");
+        HGDIOBJ previous = SelectObject(dc, measureFont);
+        SIZE extent{};
+        GetTextExtentPoint32W(dc, value.c_str(), static_cast<int>(value.size()), &extent);
+        SelectObject(dc, previous);
+        DeleteObject(measureFont);
+        ReleaseDC(window, dc);
+        return extent.cx;
+    }
+
+    std::array<int, 5> cardWidths() const {
+        const std::wstring values[] = {money(totals.totalValueFen), number(totals.productKinds),
+            number(totals.totalStock), number(low.size()), number(outOfStockCount)};
+        std::array<int, 5> widths{};
+        const int originalCardWidth = (bodyWidth() - 45) / 4;
+        widths[0] = originalCardWidth * 3 / 4;
+        int used = widths[0] + 60;
+        for (std::size_t index = 1; index < widths.size(); ++index) {
+            widths[index] = std::max(cardHeight(), figureWidth(values[index]) + 24);
+            used += widths[index];
+        }
+        const int remaining = std::max(0, bodyWidth() - used);
+        const int each = remaining / 4;
+        const int extra = remaining % 4;
+        for (std::size_t index = 1; index < widths.size(); ++index)
+            widths[index] += each + (static_cast<int>(index) - 1 < extra ? 1 : 0);
+        return widths;
+    }
     int chartWidth() const { return (bodyWidth() - 15) * 58 / 100; }
     HWND table() const { return controls[inventoryTable]; }
 
@@ -609,10 +700,10 @@ private:
         };
 
         for (int id = overview; id <= reports; ++id) {
-            place(controls[id], 23, 113 + (id - overview) * 49, rail - 31, 41);
+            place(controls[id], 18, 113 + (id - overview) * 49, rail - 36, 41);
         }
-        place(controls[importFile], width - gutter - 225, 33, 105, 38);
-        place(controls[saveFile], width - gutter - 110, 33, 110, 38);
+        place(controls[importFile], width - gutter - 225, 14, 105, 38);
+        place(controls[saveFile], width - gutter - 110, 14, 110, 38);
         place(controls[sampleFile], 25, height - 66, rail - 35, 34);
 
         const int top = tableTop();
@@ -691,6 +782,10 @@ private:
             return a.totals.totalValueFen > b.totals.totalValueFen;
         });
         findLowStock(list, low);
+        outOfStockCount = 0;
+        for (int i = 0; i < list.size; ++i) {
+            if (list.data[i].stock == 0) ++outOfStockCount;
+        }
         HWND combo = controls[categoryField];
         const int selection = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
         const std::string prior = selection > 0 && selection <= static_cast<int>(filters.size())
@@ -815,6 +910,9 @@ private:
                 text(dc, arrow, (item.fmt & HDF_SORTUP) ? L"↑" : L"↓", app.controlsFont, accent, DT_CENTER);
             }
         }
+        RECT rule = client;
+        rule.top = std::max(rule.top, rule.bottom - app.scale.pixels(2));
+        fill(dc, rule, border);
         EndPaint(header, &paint);
         return 0;
     }
@@ -848,7 +946,8 @@ private:
         }
         if (draw.nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) &&
             page != reports && draw.iSubItem == 6 && draw.nmcd.dwItemSpec < visible.size()) {
-            draw.clrText = stockRank(visible[draw.nmcd.dwItemSpec]) < 2 ? amber : accent;
+            const int rank = stockRank(visible[draw.nmcd.dwItemSpec]);
+            draw.clrText = rank == 0 ? danger : rank == 1 ? RGB(112, 84, 0) : RGB(25, 104, 57);
         }
         return CDRF_DODEFAULT;
     }
@@ -1019,74 +1118,99 @@ private:
         const bool pressed = (draw.itemState & ODS_SELECTED) != 0;
         const bool hovered = (draw.itemState & ODS_HOTLIGHT) != 0;
         const bool active = navigation && id == page;
-        const COLORREF base = onSidebar ? sidebarBase : id >= addItem ? panelBase : canvas;
+        const COLORREF base = onSidebar ? sidebarBase : panelBase;
         fill(draw.hDC, draw.rcItem, base);
 
         const int saved = SaveDC(draw.hDC);
         scale.map(draw.hDC);
         const RECT bounds = area(0, 0, scale.logical(draw.rcItem.right), scale.logical(draw.rcItem.bottom));
         const bool keyboardFocus = (draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT);
-        constexpr int radius = 7;
-        COLORREF foreground = disabled ? RGB(119, 128, 136) : ink;
-        if (primary) {
-            foreground = RGB(18, 38, 40);
-            const COLORREF tint = pressed ? RGB(136, 179, 182) : hovered ? RGB(187, 221, 223) : accent;
-            capsule(draw.hDC, bounds, radius, color(tint), color(tint), color(ink, 72));
-        } else if (active) {
-            foreground = RGB(213, 237, 238);
-            capsule(draw.hDC, bounds, radius, color(RGB(50, 64, 68)), color(RGB(40, 52, 56)),
-                    color(RGB(88, 111, 114), 192));
-        } else if (!navigation || hovered || pressed) {
-            const COLORREF tint = hovered || pressed ? RGB(47, 53, 59) : base;
-            capsule(draw.hDC, bounds, radius, color(tint), color(tint), color(border, disabled ? 104 : 238));
+        COLORREF foreground = disabled ? RGB(145, 151, 154) : ink;
+        COLORREF background = onSidebar ? sidebarBase : panelBase;
+        if (primary) background = pressed ? RGB(225, 177, 0) : hovered ? RGB(255, 213, 51) : accent;
+        else if (active) background = accent;
+        else if (onSidebar && (hovered || pressed)) background = RGB(44, 48, 51);
+        HBRUSH buttonBrush = CreateSolidBrush(background);
+        if (active) {
+            POINT pointer[] = {{bounds.left, bounds.top}, {bounds.right - 14, bounds.top},
+                               {bounds.right, bounds.bottom / 2},
+                               {bounds.right - 14, bounds.bottom}, {bounds.left, bounds.bottom}};
+            HGDIOBJ oldBrush = SelectObject(draw.hDC, buttonBrush);
+            HGDIOBJ oldPen = SelectObject(draw.hDC, GetStockObject(NULL_PEN));
+            Polygon(draw.hDC, pointer, 5);
+            SelectObject(draw.hDC, oldPen);
+            SelectObject(draw.hDC, oldBrush);
+        } else {
+            FillRect(draw.hDC, &bounds, buttonBrush);
         }
-
+        DeleteObject(buttonBrush);
+        if (!onSidebar) {
+            HBRUSH outlineBrush = CreateSolidBrush(border);
+            FrameRect(draw.hDC, &bounds, outlineBrush);
+            DeleteObject(outlineBrush);
+        }
         if (navigation) {
             const wchar_t* symbols[] = {L"\uE80F", L"\uE7B8", L"\uE7BA", L"\uE9D9"};
             text(draw.hDC, area(11, 0, 22, bounds.bottom), symbols[id - overview], icon,
-                 active ? accent : muted);
+                 active ? ink : sideMuted);
             text(draw.hDC, area(38, 0, 108, bounds.bottom), readText(draw.hwndItem),
-                 active ? strong : regular, foreground);
+                 active ? strong : regular, active ? ink : sideInk);
         } else {
             text(draw.hDC, bounds, readText(draw.hwndItem), regular, foreground, DT_CENTER);
         }
         if (keyboardFocus) {
             RECT focus = bounds;
             InflateRect(&focus, -3, -3);
-            const auto transparent = color(ink, 0);
-            capsule(draw.hDC, focus, radius - 2, transparent, transparent,
-                    color(primary ? RGB(35, 64, 67) : accent, 218));
+            HBRUSH focusBrush = CreateSolidBrush(onSidebar ? accent : ink);
+            FrameRect(draw.hDC, &focus, focusBrush);
+            DeleteObject(focusBrush);
         }
         RestoreDC(draw.hDC, saved);
     }
 
     void panel(const RECT& bounds, bool reactive) {
-        constexpr float corner = 12;
-        surface.box(bounds, panelBase, corner);
-        if (reactive) {
-            const float spread = 42;
-            if (lightX > bounds.left - spread && lightX < bounds.right + spread &&
-                lightY > bounds.top - spread && lightY < bounds.bottom + spread) {
-                surface.reflection(bounds, corner, lightX, lightY, lightAmount * .48f);
-            }
-        }
-        surface.outline(bounds, border, corner);
+        (void)reactive;
+        surface.box(bounds, panelBase);
+        surface.outline(bounds, border, 0);
     }
 
     void drawCards() {
         const int gap = 15;
-        const int blockWidth = cardWidth();
-        const wchar_t* labels[] = {L"商品种类", L"库存总量", L"库存金额", L"低库存商品"};
-        const std::wstring values[] = {number(totals.productKinds), number(totals.totalStock),
-                                      money(totals.totalValueFen), number(low.size())};
-        for (int i = 0; i < 4; ++i) {
-            const int x = left() + i * (blockWidth + gap);
-            panel(area(x, 103, blockWidth, cardHeight()), true);
-            surface.text(area(x + 16, 112, blockWidth - 29, 26), labels[i], Lettering::Small, muted);
-            const Lettering size = blockWidth < 165 || values[i].size() > 11
+        const std::array<int, 5> widths = cardWidths();
+        const wchar_t* labels[] = {L"库存金额", L"商品种类", L"库存总量", L"低库存商品", L"缺货"};
+        const std::wstring values[] = {money(totals.totalValueFen), number(totals.productKinds),
+                                      number(totals.totalStock), number(low.size()),
+                                      number(outOfStockCount)};
+        int x = left();
+        for (int i = 0; i < static_cast<int>(widths.size()); ++i) {
+            const int blockWidth = widths[i];
+            const int top = cardTop();
+            surface.box(area(x, top, blockWidth, cardHeight()), border);
+            surface.box(area(x + 2, top + 2, blockWidth - 4, cardHeight() - 4), panelBase);
+            const int bandHeight = 38;
+            surface.box(area(x + 2, top + 2, blockWidth - 4, bandHeight), sidebarBase);
+            if (i == 3 && !low.empty()) {
+                surface.hazard(area(x + 2, top + 2, blockWidth - 4, 8), accent, sidebarBase);
+            }
+            if (i == 4) {
+                surface.hazard(area(x + 2, top + 2, blockWidth - 4, 8), danger, RGB(255, 255, 255));
+            }
+            surface.text(area(x + 12, top + 16, blockWidth - 23, 19), labels[i], Lettering::Small,
+                         sideInk);
+            const Lettering size = values[i].size() > 11
                 ? Lettering::CompactFigure : Lettering::Figure;
-            surface.text(area(x + 16, 139, blockWidth - 29, cardHeight() - 42), values[i], size,
-                         i == 3 && !low.empty() ? amber : ink);
+            surface.text(area(x + 12, top + bandHeight + 7, blockWidth - 23,
+                              cardHeight() - bandHeight - 17), values[i], size, ink);
+            const int barcodeY = top + cardHeight() - 10;
+            int barcodeX = x + 12;
+            while (barcodeX < x + blockWidth - 18) {
+                const int lineWidth = ((barcodeX - x) % 7 == 0) ? 2 : 1;
+                const COLORREF codeColor = i == 3 && !low.empty() ? accent :
+                    i == 4 ? danger : RGB(80, 88, 92);
+                surface.box(area(barcodeX, barcodeY, lineWidth, 5), codeColor);
+                barcodeX += lineWidth + ((barcodeX - x) % 3 == 0 ? 2 : 1);
+            }
+            x += blockWidth + gap;
         }
     }
 
@@ -1113,8 +1237,8 @@ private:
             const long long maximum = featured[0].totals.totalValueFen;
             const int bar = maximum == 0 ? 0 : static_cast<int>(static_cast<double>(amount) / maximum * track);
             surface.text(area(plotX + 16, row, 82, 22), wide(featured[i].category), Lettering::Small, ink);
-            surface.box(area(barX, row + 8, track, 5), chartTrack, 3);
-            if (bar > 1) surface.box(area(barX, row + 8, bar, 5), chartColors[i], 3);
+            surface.box(area(barX, row + 8, track, 5), chartTrack);
+            if (bar > 1) surface.box(area(barX, row + 8, bar, 5), i == 0 ? accent : sidebarBase);
             surface.text(area(barX + track + 9, row, 89, 22), money(amount), Lettering::Small, ink,
                          DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
@@ -1130,14 +1254,14 @@ private:
         const int ringX = healthX + 20;
         const int ringY = y + 70;
         surface.ring(area(ringX, ringY, size, size), count == 0 ? 0 : static_cast<float>(normal) / count,
-                     count == 0 ? chartTrack : RGB(92, 72, 57), accent);
+                     count == 0 ? chartTrack : danger, sidebarBase);
         surface.text(area(ringX, ringY, size, size), count == 0 ? L"—" : number(percent) + L"%",
                      Lettering::CompactFigure, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
         const int legendX = ringX + size + 17;
         const int legendWidth = healthX + healthWidth - legendX - 15;
         for (int i = 0; i < 2; ++i) {
             const int row = y + 83 + i * 29;
-            surface.box(area(legendX, row + 9, 7, 7), i == 0 ? accent : amber, 4);
+            surface.box(area(legendX, row + 9, 7, 7), i == 0 ? sidebarBase : danger);
             surface.text(area(legendX + 13, row, legendWidth - 39, 24),
                          i == 0 ? L"库存正常" : narrow ? L"低库存" : L"低库存或缺货", Lettering::Small, muted);
             surface.text(area(legendX + legendWidth - 26, row, 26, 24),
@@ -1149,20 +1273,18 @@ private:
     void drawContent() {
         surface.clear(canvas);
         if (width < 490 || height < 340) return;
-        surface.box(area(0, 0, rail + 4, height), sidebarBase);
-        surface.box(area(rail + 3, 0, 1, height), border, 0, .75f);
-        surface.box(area(25, 29, 37, 37), RGB(48, 65, 67), 9);
-        surface.text(area(25, 29, 37, 37), L"\uE7BF", Lettering::Icon, accent, DWRITE_TEXT_ALIGNMENT_CENTER);
-        surface.text(area(73, 27, 105, 24), L"超市库存", Lettering::Heading, ink);
-        surface.text(area(73, 51, 105, 19), L"商品管理", Lettering::Small, muted);
-        surface.box(area(25, 86, rail - 38, 1), border);
-
+        surface.box(area(0, 0, rail, height), sidebarBase);
+        surface.box(area(0, 0, rail, 84), accent);
+        surface.text(area(19, 12, rail - 34, 35), L"超市库存", Lettering::Heading, ink);
+        surface.text(area(20, 47, rail - 36, 22), L"商品库存管理", Lettering::Small, ink);
+        surface.box(area(rail - 1, 0, 1, height), border);
+        surface.box(area(rail, 71, width - rail, 1), RGB(192, 197, 200));
         const wchar_t* titles[] = {L"库存总览", L"商品管理", L"低库存预警", L"分类统计"};
         const wchar_t* subtitles[] = {L"库存金额、商品状态与明细", L"新增、搜索和更新商品",
                                      L"已达到预警值的商品", L"各类别的数量和库存金额"};
-        surface.text(area(left(), 24, 330, 41), titles[page - overview], Lettering::PageTitle, ink);
-        surface.text(area(left(), 66, 330, 23), subtitles[page - overview], Lettering::Small, muted);
-        drawCards();
+        surface.text(area(left(), 82, 430, 43), titles[page - overview], Lettering::PageTitle, ink);
+        surface.text(area(left(), 125, 540, 22), subtitles[page - overview], Lettering::Small, muted);
+        if (showCards()) drawCards();
         if (showCharts()) drawCharts();
 
         const int top = tableTop();
@@ -1177,7 +1299,7 @@ private:
                      DWRITE_TEXT_ALIGNMENT_TRAILING);
         if (!reportPage) {
             const RECT search = area(left() + 16, top + 42, searchWidth(), 34);
-            surface.outline(search, border, 7);
+            surface.outline(search, border, 0);
         }
         if (empty) {
             surface.text(area(left() + 17, height - footer - 28, bodyWidth() - 34, 17),
@@ -1185,7 +1307,7 @@ private:
                          Lettering::Small, muted, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         surface.text(area(left(), height - footer, bodyWidth() / 2, footer),
-                     source + (dirty ? L"  ·  有未保存的修改" : L""), Lettering::Small, dirty ? amber : muted);
+                     source + (dirty ? L"  ·  有未保存的修改" : L""), Lettering::Small, dirty ? RGB(112, 84, 0) : muted);
         surface.text(area(left() + bodyWidth() / 2, height - footer, bodyWidth() / 2, footer), notice,
                      Lettering::Small, accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
@@ -1214,12 +1336,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const INITCOMMONCONTROLSEX controls = {sizeof(INITCOMMONCONTROLSEX), ICC_LISTVIEW_CLASSES |
                                             ICC_STANDARD_CLASSES};
     if (!InitCommonControlsEx(&controls)) return 1;
-    struct GraphicsRuntime {
-        ULONG_PTR token = 0;
-        ~GraphicsRuntime() { if (token) Gdiplus::GdiplusShutdown(token); }
-    } graphics;
-    Gdiplus::GdiplusStartupInput graphicsOptions;
-    if (Gdiplus::GdiplusStartup(&graphics.token, &graphicsOptions, nullptr) != Gdiplus::Ok) return 1;
     Dashboard app;
     HWND window = app.create(instance, show);
     if (!window) return 1;

@@ -18,6 +18,7 @@ public:
     void clear(COLORREF background);
     void box(const RECT& bounds, COLORREF fill, float radius = 0, float opacity = 1);
     void outline(const RECT& bounds, COLORREF stroke, float radius, float opacity = 1);
+    void hazard(const RECT& bounds, COLORREF stripe, COLORREF background);
     void reflection(const RECT& bounds, float radius, float x, float y, float strength);
     void text(const RECT& bounds, const std::wstring& value, Lettering type,
               COLORREF color, DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING);
