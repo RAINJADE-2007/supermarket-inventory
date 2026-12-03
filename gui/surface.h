@@ -7,7 +7,19 @@
 #include <array>
 #include <string>
 
-enum class Lettering { Small, Body, Heading, PageTitle, Figure, CompactFigure, Icon, Count };
+enum class Lettering {
+    Micro,
+    Small,
+    Body,
+    SubHeading,
+    Heading,
+    PageTitle,
+    Figure,
+    CompactFigure,
+    Badge,
+    Icon,
+    Count
+};
 
 class InventorySurface {
 public:
@@ -17,12 +29,19 @@ public:
 
     void clear(COLORREF background);
     void box(const RECT& bounds, COLORREF fill, float radius = 0, float opacity = 1);
-    void outline(const RECT& bounds, COLORREF stroke, float radius, float opacity = 1);
-    void hazard(const RECT& bounds, COLORREF stripe, COLORREF background);
-    void reflection(const RECT& bounds, float radius, float x, float y, float strength);
+    void outline(const RECT& bounds, COLORREF stroke, float radius, float width = 1, float opacity = 1);
+    void card(const RECT& bounds, COLORREF fill, COLORREF stroke, float radius = 10, float lift = 0);
+    void spotlight(const RECT& bounds, float radius, float x, float y, COLORREF color, float opacity);
+    void glowOutline(const RECT& bounds, COLORREF stroke, COLORREF glowColor, float radius, float strength);
+    void topStripe(const RECT& bounds, float radius, float thickness, COLORREF color);
+    void hazardStripe(const RECT& bounds, float radius, float thickness, COLORREF stripe, COLORREF gap);
+    void ring(float cx, float cy, float radius, float strokeWidth, COLORREF color,
+              float startDeg = 0, float sweepDeg = 360);
+    void circle(float cx, float cy, float radius, COLORREF fill, float opacity = 1);
+    void beacon(float cx, float cy, COLORREF color, float pulse = 0);
+    void line(float x1, float y1, float x2, float y2, COLORREF stroke, float width = 1, float opacity = 1);
     void text(const RECT& bounds, const std::wstring& value, Lettering type,
               COLORREF color, DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING);
-    void ring(const RECT& bounds, float fraction, COLORREF track, COLORREF progress);
 
 private:
     using Factory = Microsoft::WRL::ComPtr<ID2D1Factory>;
@@ -33,7 +52,8 @@ private:
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> windowTarget;
     Microsoft::WRL::ComPtr<ID2D1DCRenderTarget> memoryTarget;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
-    Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> light;
+    Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> warmGlow;
+    Microsoft::WRL::ComPtr<ID2D1Layer> layer;
     ID2D1RenderTarget* target = nullptr;
 
     bool initialize();
