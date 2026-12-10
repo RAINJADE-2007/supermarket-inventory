@@ -500,7 +500,10 @@ private:
     float lightX = 0, lightY = 0, lightAmount = 0;
     float pointerX = 0, pointerY = 0;
     std::array<float, 5> cardHover{};
+    std::array<float, 2> panelHover{};
     int hoveredCard = -1;
+    int hoveredPanel = -1;
+    int selectedHealth = -1;
     ULONGLONG lastFrame = 0;
     bool trackingPointer = false;
     bool animating = false;
@@ -600,6 +603,12 @@ private:
     int chartWidth() const { return (bodyWidth() - 15) * 58 / 100; }
     HWND table() const { return controls[inventoryTable]; }
 
+    RECT panelBounds(int index) const {
+        if (index == 0) return area(left(), chartTop(), chartWidth(), chartHeight());
+        return area(left() + chartWidth() + 15, chartTop(),
+                    bodyWidth() - chartWidth() - 15, chartHeight());
+    }
+
     static LRESULT CALLBACK dispatch(HWND handle, UINT message, WPARAM wp, LPARAM lp) {
         auto* app = reinterpret_cast<Dashboard*>(GetWindowLongPtrW(handle, GWLP_USERDATA));
         if (message == WM_NCCREATE) {
@@ -628,7 +637,11 @@ private:
             case WM_MOUSELEAVE:
                 trackingPointer = false;
                 hoveredCard = -1;
+                hoveredPanel = -1;
                 startAnimation();
+                return 0;
+            case WM_LBUTTONUP:
+                handleHealthClick(static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)));
                 return 0;
             case WM_TIMER:
                 if (wp == reflectionTimer) animate();
@@ -1002,6 +1015,8 @@ private:
         const bool changeColumns = page == reports || next == reports;
         page = next;
         hoveredCard = -1;
+        hoveredPanel = -1;
+        selectedHealth = -1;
         if (page == overview || page == reports) {
             chartIntro = 0.0f;
             startAnimation();
@@ -1118,6 +1133,7 @@ private:
         pointerX = scale.logical(x);
         pointerY = scale.logical(y);
         hoveredCard = -1;
+        hoveredPanel = -1;
         if (showCards() && width >= 490 && height >= 340) {
             const auto widths = cardWidths();
             int cardX = left();
@@ -1128,6 +1144,14 @@ private:
                     break;
                 }
                 cardX += widths[index] + 15;
+            }
+        }
+        if (showCharts()) {
+            const RECT charts = area(left(), chartTop(), bodyWidth(), chartHeight());
+            if (pointerX >= charts.left && pointerX < charts.right &&
+                pointerY >= charts.top && pointerY < charts.bottom) {
+                if (pointerX < left() + chartWidth()) hoveredPanel = 0;
+                else if (pointerX >= left() + chartWidth() + 15) hoveredPanel = 1;
             }
         }
         if (!trackingPointer) {
@@ -1154,6 +1178,16 @@ private:
     }
 
     void animate() {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        ScreenToClient(window, &cursor);
+        const float cursorX = static_cast<float>(scale.logical(cursor.x));
+        const float cursorY = static_cast<float>(scale.logical(cursor.y));
+        if (hoveredPanel >= 0) {
+            const RECT bounds = panelBounds(hoveredPanel);
+            if (cursorX < bounds.left || cursorX >= bounds.right ||
+                cursorY < bounds.top || cursorY >= bounds.bottom) hoveredPanel = -1;
+        }
         const ULONGLONG now = GetTickCount64();
         const float elapsed = static_cast<float>(now - lastFrame);
         lastFrame = now;
@@ -1168,6 +1202,12 @@ private:
             const float target = index == hoveredCard ? 1.0f : 0.0f;
             cardHover[index] += (target - cardHover[index]) * step;
             if (std::abs(target - cardHover[index]) < .012f) cardHover[index] = target;
+            else cardsSettled = false;
+        }
+        for (int index = 0; index < static_cast<int>(panelHover.size()); ++index) {
+            const float target = index == hoveredPanel ? 1.0f : 0.0f;
+            panelHover[index] += (target - panelHover[index]) * step;
+            if (std::abs(target - panelHover[index]) < .012f) panelHover[index] = target;
             else cardsSettled = false;
         }
         if (std::abs(goal - lightAmount) < .012f &&
@@ -1240,10 +1280,33 @@ private:
         RestoreDC(draw.hDC, saved);
     }
 
-    void panel(const RECT& bounds, bool reactive) {
-        (void)reactive;
+    void handleHealthClick(int x, int y) {
+        if (!showCharts()) return;
+        const RECT bounds = panelBounds(1);
+        const float factor = 1.0f + .025f * panelHover[1];
+        const float centerX = (bounds.left + bounds.right) / 2.0f;
+        const float centerY = (bounds.top + bounds.bottom) / 2.0f;
+        x = static_cast<int>(std::lround(centerX + (scale.logical(x) - centerX) / factor));
+        y = static_cast<int>(std::lround(centerY + (scale.logical(y) - centerY) / factor));
+        const int healthX = left() + chartWidth() + 15;
+        const int healthWidth = bodyWidth() - chartWidth() - 15;
+        const int legendX = healthX + 20 + (healthWidth < 285 ? 77 : 86) + 17;
+        for (int index = 0; index < 3; ++index) {
+            const int row = chartTop() + 73 + index * 26;
+            if (x >= legendX && x < width - gutter - 15 && y >= row && y < row + 24) {
+                selectedHealth = index;
+                InvalidateRect(window, nullptr, FALSE);
+                return;
+            }
+        }
+    }
+
+    void panel(const RECT& bounds, bool reactive, int index = -1) {
+        const float hover = reactive && index >= 0 ? panelHover[index] : 0.0f;
+        if (hover > .001f) surface.shadow(bounds, hover);
         surface.box(bounds, panelBase);
         surface.outline(bounds, border, 0);
+        if (hover > .001f) surface.softWhiteSpotlight(bounds, 0, pointerX, pointerY, .28f * hover);
     }
 
     void drawCards() {
@@ -1303,8 +1366,9 @@ private:
         const int plotX = left();
         const int healthX = plotX + plotWidth + 15;
         const int healthWidth = bodyWidth() - plotWidth - 15;
-        panel(area(plotX, y, plotWidth, chartHeight()), true);
-        panel(area(healthX, y, healthWidth, chartHeight()), true);
+        D2D1_MATRIX_3X2_F previous{};
+        surface.scaleAround(panelBounds(0), 1.0f + .025f * panelHover[0], previous);
+        panel(area(plotX, y, plotWidth, chartHeight()), true, 0);
 
         surface.text(area(plotX + 16, y + 12, plotWidth - 32, 26), L"分类库存金额", Lettering::Heading, ink);
         surface.text(area(plotX + 16, y + 39, plotWidth - 32, 20), L"金额最高的四个类别", Lettering::Small, muted);
@@ -1327,6 +1391,9 @@ private:
                          DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
 
+        surface.restoreTransform(previous);
+        surface.scaleAround(panelBounds(1), 1.0f + .025f * panelHover[1], previous);
+        panel(area(healthX, y, healthWidth, chartHeight()), true, 1);
         surface.text(area(healthX + 16, y + 12, healthWidth - 32, 26), L"库存状态", Lettering::Heading, ink);
         surface.text(area(healthX + 16, y + 39, healthWidth - 32, 20), L"按商品种类统计", Lettering::Small, muted);
         const int count = totals.productKinds;
@@ -1334,7 +1401,6 @@ private:
         const int outCount = outOfStockCount;
         const int lowCount = warningCount - outCount;
         const int normal = count - warningCount;
-        const int percent = count == 0 ? 0 : (normal * 100 + count / 2) / count;
         const bool narrow = healthWidth < 285;
         const int size = narrow ? 77 : 86;
         const int ringX = healthX + 20;
@@ -1353,8 +1419,12 @@ private:
                                 (normalFraction + lowFraction) * intro,
                                 outFraction * intro, danger);
         }
+        const int healthValues[] = {normal, lowCount, outCount};
+        const COLORREF healthColors[] = {sidebarBase, accent, danger};
+        const int selected = selectedHealth >= 0 ? selectedHealth : 0;
+        const int percent = count == 0 ? 0 : (healthValues[selected] * 100 + count / 2) / count;
         surface.text(area(ringX, ringY, size, size), count == 0 ? L"—" : number(percent) + L"%",
-                     Lettering::CompactFigure, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
+                     Lettering::CompactFigure, healthColors[selected], DWRITE_TEXT_ALIGNMENT_CENTER);
         const int legendX = ringX + size + 17;
         const int legendWidth = healthX + healthWidth - legendX - 15;
         const wchar_t* labels[] = {L"库存正常", L"低库存", L"缺货"};
@@ -1369,6 +1439,7 @@ private:
                          number(values[i]), Lettering::Body, ink,
                          DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
+        surface.restoreTransform(previous);
     }
 
     void drawContent() {
