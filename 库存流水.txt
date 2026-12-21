@@ -1,0 +1,6 @@
+type	id	product_id	quantity	reason	status	created_at	reviewed_at	movement_id	movement_type	quantity_before	quantity_after	loss_request_id
+REQUEST	1	1001	2	丢失	approved	2026-12-17 09:57:13	2026-12-17 09:57:31	1				
+REQUEST	2	R648403982593	2	1	approved	2026-12-21 11:35:54	2026-12-21 11:36:05	3				
+MOVEMENT	1	1001	2	丢失		2026-12-17 09:57:31			writeoff	50	48	1
+MOVEMENT	2	1001	34			2026-12-21 11:35:45			out	48	14	0
+MOVEMENT	3	R648403982593	2	1		2026-12-21 11:36:05			writeoff	874	872	2

@@ -46,6 +46,40 @@ struct CategoryStatistics {
     Statistics totals;
 };
 
+enum class LossRequestState { Pending, Approved, Rejected };
+enum class MovementKind { StockIn, StockOut, WriteOff };
+
+struct LossRequest {
+    int requestId = 0;
+    std::string productId;
+    int quantity = 0;
+    std::string reason;
+    LossRequestState state = LossRequestState::Pending;
+    std::string submittedAt;
+    std::string reviewedAt;
+    int movementId = 0;
+};
+
+struct StockMovement {
+    int movementId = 0;
+    std::string productId;
+    MovementKind kind = MovementKind::StockIn;
+    int quantity = 0;
+    int quantityBefore = 0;
+    int quantityAfter = 0;
+    std::string reason;
+    std::string createdAt;
+    int lossRequestId = 0;
+};
+
+struct AutoBackupStatus {
+    std::string lastAttemptDate;
+    std::string lastAttemptAt;
+    std::string result;
+    std::string backupPath;
+    std::string message;
+};
+
 // 全部接口统一约定：
 // 1. 成功返回 Ok；失败返回具体原因，不能只打印提示后返回 Ok。
 // 2. index/result 等输出参数，仅在返回 Ok 时有效。
@@ -66,6 +100,15 @@ Status updateProductInfo(ProductList& list, const std::string& id,
 Status stockIn(ProductList& list, const std::string& id, int quantity);
 Status stockOut(ProductList& list, const std::string& id, int quantity);
 Status findLowStock(const ProductList& list, std::vector<Product>& result);
+Status submitLossRequest(const ProductList& list, std::vector<LossRequest>& requests,
+                         const std::string& productId, int quantity,
+                         const std::string& reason, int& requestId);
+Status approveLossRequest(ProductList& list, std::vector<LossRequest>& requests,
+                          std::vector<StockMovement>& movements, int requestId);
+Status rejectLossRequest(std::vector<LossRequest>& requests, int requestId);
+Status recordStockMovement(ProductList& list, std::vector<StockMovement>& movements,
+                           const std::string& productId, MovementKind kind,
+                           int quantity, const std::string& reason = "");
 
 // ========== 第2人：查询统计 src/query.cpp，C1—C5 ==========
 Status queryByName(const ProductList& list, const std::string& keyword,
@@ -83,6 +126,35 @@ Status calculateCategoryStatistics(const ProductList& list,
 // 文件导入：全部读取和校验成功后，替换当前商品表；失败时保留原表。
 Status loadFromFile(ProductList& list, const std::string& filename);
 Status saveToFile(const ProductList& list, const std::string& filename);
+Status loadHistory(std::vector<LossRequest>& requests,
+                   std::vector<StockMovement>& movements,
+                   const std::string& filename);
+Status saveHistory(const std::vector<LossRequest>& requests,
+                   const std::vector<StockMovement>& movements,
+                   const std::string& filename);
+Status loadActiveInventoryPath(std::string& filename,
+                               const std::string& configFilename);
+Status saveActiveInventoryPath(const std::string& filename,
+                               const std::string& configFilename);
+Status createBackupFolder(const std::string& inventoryFilename,
+                          const std::string& historyFilename,
+                          const std::string& configFilename,
+                          const std::string& destinationDirectory,
+                          const std::string& folderPrefix,
+                          std::string& createdFolder);
+Status validateBackupFolder(const std::string& backupFolder,
+                            std::string& inventoryFilename);
+Status loadAutoBackupStatus(AutoBackupStatus& status,
+                            const std::string& statusFilename);
+Status saveAutoBackupStatus(const AutoBackupStatus& status,
+                            const std::string& statusFilename);
+Status runDailyAutoBackup(const std::string& inventoryFilename,
+                          const std::string& historyFilename,
+                          const std::string& configFilename,
+                          const std::string& backupDirectory,
+                          const std::string& statusFilename,
+                          AutoBackupStatus& status,
+                          bool& backupCreated);
 // 随机生成：向原表追加 count 条商品；容量不足或输入无效时不追加。
 Status generateRandomProducts(ProductList& list, int count);
 
