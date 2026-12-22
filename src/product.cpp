@@ -21,7 +21,7 @@ bool isValidText(const std::string& text)
 
 bool isValidList(const ProductList& list) 
 {
-    return list.size >= 0 && list.size <= MAX_PRODUCTS;
+    return list.count() >= 0 && list.count() <= MAX_PRODUCTS;
 }
 
 bool isValidPrice(long long priceFen)
@@ -52,15 +52,10 @@ Status findById(const ProductList& list, const std::string& id, int& index)
         return Status::InvalidInput;
     }
 
-    for (int i = 0; i < list.size; ++i) 
-    {
-        if (list.data[i].id == id) {
-            index = i;
-            return Status::Ok;
-        }
-    }
-
-    return Status::NotFound;
+    const int pos=list.locate(id);
+    if(pos<0) return Status::NotFound;
+    index=pos;
+    return Status::Ok;
 }
 
 Status addProduct(ProductList& list, const Product& product) 
@@ -71,18 +66,17 @@ Status addProduct(ProductList& list, const Product& product)
     }
 
     int existing = 0;
-    if (findById(list, product.id, existing) == Status::Ok)
+    if (list.trash().count(product.id) || findById(list, product.id, existing) == Status::Ok)
     {
         return Status::DuplicateId;
     }
 
-    if (list.size >= MAX_PRODUCTS)
+    if (list.count() >= MAX_PRODUCTS)
     {
         return Status::CapacityExceeded;
     }
 
-    list.data[list.size] = product;
-    ++list.size;
+    if(!list.append(product)) return Status::InvalidInput;
     return Status::Ok;
 }
 
@@ -106,10 +100,13 @@ Status updateProductInfo(ProductList& list, const std::string& id,
         return status;
     }
 
-    Product& target = list.data[index];
+    Product target = list.items()[index];
     target.name = name;
     target.category = category;
     target.priceFen = priceFen;
     target.warningStock = warningStock;
+    if(!list.replace(index,target)) return Status::InvalidInput;
     return Status::Ok;
 }
+
+#include "index.inc"

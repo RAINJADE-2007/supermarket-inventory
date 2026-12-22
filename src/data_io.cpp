@@ -62,7 +62,7 @@ bool splitFields(const std::string& line, std::vector<std::string>& fields) {
         const std::size_t tab = line.find('\t', start);
         fields.push_back(line.substr(start,
             tab == std::string::npos ? tab : tab - start));
-        if (tab == std::string::npos) return fields.size() == 6;
+        if (tab == std::string::npos) return fields.size() == 6 || fields.size() == 8;
         start = tab + 1;
     }
 }
@@ -422,7 +422,8 @@ Status loadFromFile(ProductList& list, const std::string& filename) {
         && static_cast<unsigned char>(line[2]) == 0xBF) {
         line.erase(0, 3);
     }
-    if (line != FILE_HEADER) return Status::InvalidInput;
+    const bool extended=line==std::string(FILE_HEADER)+"\texpiry\tdeleted";
+    if (!extended && line != FILE_HEADER) return Status::InvalidInput;
 
     ProductList imported;
     std::set<std::string> ids;
@@ -430,12 +431,17 @@ Status loadFromFile(ProductList& list, const std::string& filename) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         std::vector<std::string> fields;
         if (!splitFields(line, fields)) return Status::InvalidInput;
-        if (imported.size == MAX_PRODUCTS) return Status::CapacityExceeded;
+        
 
         Product product;
+        if(fields.size()!=(extended?8u:6u)) return Status::InvalidInput;
+        if(extended){
+            product.expiry=fields[6];
+            if(!validExpiry(product.expiry)||(fields[7]!="0" && fields[7]!="1")) return Status::InvalidInput;
+        }
         product.id = fields[0];
         product.name = fields[1];
-        product.category = fields[2];
+        product.category = fields[2]=="meat"?"肉类":fields[2];
         long long stock = 0;
         long long warningStock = 0;
         if (!parseNonNegativeInteger(fields[3], product.priceFen)
@@ -449,7 +455,9 @@ Status loadFromFile(ProductList& list, const std::string& filename) {
         product.warningStock = static_cast<int>(warningStock);
         if (!isValidProduct(product)) return Status::InvalidInput;
         if (!ids.insert(product.id).second) return Status::DuplicateId;
-        imported.data[imported.size++] = product;
+        if(extended && fields[7]=="1"){if(!imported.archive(product))return Status::InvalidInput;}
+        else if(imported.count()>=MAX_PRODUCTS)return Status::CapacityExceeded;
+        else if (!imported.append(product)) return Status::InvalidInput;
     }
     if (input.bad()) return Status::FileError;
 
@@ -459,14 +467,14 @@ Status loadFromFile(ProductList& list, const std::string& filename) {
 
 Status saveToFile(const ProductList& list, const std::string& filename) {
     NativePath path;
-    if (list.size < 0 || list.size > MAX_PRODUCTS || !toNativePath(filename, path)) {
+    if (list.count() < 0 || list.count() > MAX_PRODUCTS || !toNativePath(filename, path)) {
         return Status::InvalidInput;
     }
 
     std::set<std::string> ids;
-    for (int i = 0; i < list.size; ++i) {
-        if (!isValidProduct(list.data[i])) return Status::InvalidInput;
-        if (!ids.insert(list.data[i].id).second) return Status::DuplicateId;
+    for (int i = 0; i < list.count(); ++i) {
+        if (!isValidProduct(list.items()[i])) return Status::InvalidInput;
+        if (!ids.insert(list.items()[i].id).second) return Status::DuplicateId;
     }
 
     std::random_device seed;
@@ -482,13 +490,17 @@ Status saveToFile(const ProductList& list, const std::string& filename) {
     }
     if (!output.is_open()) return Status::FileError;
 
-    output << FILE_HEADER << '\n';
-    for (int i = 0; i < list.size; ++i) {
-        const Product& product = list.data[i];
-        output << product.id << '\t' << product.name << '\t' << product.category << '\t'
-               << product.priceFen << '\t' << product.stock << '\t'
-               << product.warningStock << '\n';
-    }
+    bool extended=!list.trash().empty();
+    for(const auto& p:list.items())if(!p.expiry.empty())extended=true;
+    output << FILE_HEADER << (extended?"\texpiry\tdeleted":"") << '\n';
+    auto writeRow=[&](const Product& p,bool deleted){
+        output << p.id << '\t' << p.name << '\t' << p.category << '\t'
+               << p.priceFen << '\t' << p.stock << '\t' << p.warningStock;
+        if(extended) output << '\t' << p.expiry << '\t' << deleted;
+        output << '\n';
+    };
+    for(const auto& p:list.items())writeRow(p,false);
+    for(const auto& pair:list.trash())writeRow(pair.second,true);
     output.flush();
     bool writeSucceeded = output.good();
     output.close();
@@ -1127,16 +1139,16 @@ Status runDailyAutoBackup(const std::string& inventoryFilename,
 }
 
 Status generateRandomProducts(ProductList& list, int count) {
-    if (list.size < 0 || list.size > MAX_PRODUCTS
+    if (list.count() < 0 || list.count() > MAX_PRODUCTS
         || count <= 0 || count > MAX_PRODUCTS) {
         return Status::InvalidInput;
     }
-    if (count > MAX_PRODUCTS - list.size) return Status::CapacityExceeded;
+    if (count > MAX_PRODUCTS - list.count()) return Status::CapacityExceeded;
 
     std::set<std::string> ids;
-    for (int i = 0; i < list.size; ++i) {
-        if (!isValidProduct(list.data[i])) return Status::InvalidInput;
-        if (!ids.insert(list.data[i].id).second) return Status::DuplicateId;
+    for (int i = 0; i < list.count(); ++i) {
+        if (!isValidProduct(list.items()[i])) return Status::InvalidInput;
+        if (!ids.insert(list.items()[i].id).second) return Status::DuplicateId;
     }
 
     static const char* const names[] = {
@@ -1151,6 +1163,7 @@ Status generateRandomProducts(ProductList& list, int count) {
     std::uniform_int_distribution<int> warning(0, 100);
     std::uniform_int_distribution<unsigned long long> idNumber(0, 999999999999ULL);
 
+    for(const auto& p:list.trash()) ids.insert(p.first);
     std::vector<Product> generated;
     generated.reserve(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) {
@@ -1171,6 +1184,6 @@ Status generateRandomProducts(ProductList& list, int count) {
         generated.push_back(product);
     }
 
-    for (const Product& product : generated) list.data[list.size++] = product;
+    for (const Product& product : generated) list.append(product);
     return Status::Ok;
 }

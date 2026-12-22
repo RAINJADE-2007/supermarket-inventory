@@ -1,3 +1,4 @@
+#define NOMINMAX
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -18,6 +19,8 @@ D2D1_RECT_F rectangle(const RECT& bounds) {
 }
 
 }  // namespace
+
+#include "basket.inc"
 
 bool InventorySurface::initialize() {
     if (drawing && writing && formats.back()) return true;
@@ -90,7 +93,9 @@ bool InventorySurface::begin(HDC dc, const RECT& pixels, UINT dpi) {
         return false;
     }
     if (FAILED(memoryTarget->BindDC(dc, &pixels))) return false;
-    return prepare(memoryTarget.Get(), dpi);
+    if(!prepare(memoryTarget.Get(),dpi))return false;
+    target->SetTransform(D2D1::Matrix3x2F::Translation(-pixels.left*96.f/dpi,-pixels.top*96.f/dpi));
+    return true;
 }
 
 bool InventorySurface::prepare(ID2D1RenderTarget* next, UINT dpi) {
@@ -141,6 +146,7 @@ bool InventorySurface::end() {
 }
 
 void InventorySurface::resetTarget() {
+    for(auto& image:icons)image.Reset();
     brush.Reset();
     light.Reset();
     whiteLight.Reset();

@@ -3,9 +3,14 @@
 
 #include <string>
 #include <vector>
+#include <map>
+#include <set>
+#include <queue>
+#include <unordered_map>
+#include <algorithm>
 
 // 商品存放在顺序表中，查询和排序通过 vector 返回结果副本。
-constexpr int MAX_PRODUCTS = 1000;
+constexpr int MAX_PRODUCTS = 90000;
 constexpr int MAX_STOCK = 1000000;
 constexpr long long MAX_PRICE_FEN = 100000000;
 
@@ -16,12 +21,36 @@ struct Product {
     long long priceFen = 0;          // 金额统一按“分”保存，300 表示 3.00 元
     int stock = 0;                  // 0 <= stock <= MAX_STOCK
     int warningStock = 0;           // 0 <= warningStock <= MAX_STOCK
+    std::string expiry;
 };
 
-struct ProductList {
-    Product data[MAX_PRODUCTS];
-    int size = 0;                   // 只有 data[0] 到 data[size - 1] 有效
+bool validExpiry(const std::string& date);
+
+// 90000 * MAX_STOCK * MAX_PRICE_FEN fits signed 64-bit totals.
+class InventoryManager {
+    std::vector<Product> rows;
+    std::unordered_map<std::string,int> ids;
+    std::map<std::string,std::set<int>> categories;
+    std::set<int> low;
+    std::set<std::pair<long long,int>> prices;
+    void index(int i);
+    std::map<std::string,Product> recycled;
+public:
+    int count() const {return int(rows.size());}
+    const std::vector<Product>& items() const {return rows;}
+    int locate(const std::string& id) const;
+    bool append(const Product& p);
+    bool replace(int i,const Product& p);
+    void removeAt(int i);
+    const std::map<std::string,Product>& trash() const {return recycled;}
+    bool archive(const Product& product);
+    bool restore(const std::string& id);
+    std::vector<Product> range(long long from,long long to,int minimum,int maximum) const;
+    std::vector<Product> category(const std::string& key) const;
+    std::vector<Product> alerts() const;
+    std::vector<Product> replenish() const;
 };
+using ProductList = InventoryManager;
 
 enum class Status {
     Ok,

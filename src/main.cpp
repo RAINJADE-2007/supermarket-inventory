@@ -210,8 +210,7 @@ void printMovements(const std::vector<StockMovement>& movements) {
                   << " | 时间 " << movement.createdAt
                   << " | 商品编号 " << movement.productId
                   << " | 类型 " << movementKindLabel(movement.kind)
-                  << " | 变动数量 " << movement.quantity
-                  << " | 库存 " << movement.quantityBefore << " -> "
+                  << " | 变化 " << (movement.quantityAfter>movement.quantityBefore?"+":"") << movement.quantityAfter-movement.quantityBefore << " | 库存 " << movement.quantityBefore << " -> "
                   << movement.quantityAfter;
         if (!movement.reason.empty()) std::cout << " | 原因 " << movement.reason;
         if (movement.lossRequestId != 0)
@@ -429,7 +428,7 @@ int main() {
                 if (!readText("商品编号：", id)) return 0;
                 if (reportStatus(findById(list, id, index))) {
                     // 返回 Ok 时，模块必须保证 index 位于有效数据范围内。
-                    if (index >= 0 && index < list.size) printProduct(list.data[index]);
+                    if (index >= 0 && index < list.count()) printProduct(list.items()[index]);
                     else std::cout << "无法显示该商品，商品记录位置无效。\n";
                 }
                 break;
@@ -545,8 +544,8 @@ int main() {
                 break;
             }
             case 15:
-                std::cout << "当前商品种类数：" << list.size << '\n';
-                for (int i = 0; i < list.size; ++i) printProduct(list.data[i]);
+                std::cout << "当前商品种类数：" << list.count() << '\n';
+                for (int i = 0; i < list.count(); ++i) printProduct(list.items()[i]);
                 break;
             case 16: {
                 if (!historyReady) {

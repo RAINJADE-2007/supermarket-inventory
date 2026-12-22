@@ -9,12 +9,16 @@
 #define _WIN32_WINNT 0x0A00
 #endif
 #include <windows.h>
+#include <bcrypt.h>
+#include <chrono>
+#include "python_path.h"
 #include <commctrl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
 
 #include "surface.h"
 #include "inventory.h"
+#include "experiments.h"
 #include "operations_dialogs.h"
 #include "backup_dialog.h"
 
@@ -54,7 +58,7 @@ enum ControlId {
     importFile, saveFile, sampleFile, addItem, editItem, receiveStock, issueStock,
     randomItems, searchField, categoryField, inventoryTable,
     writeOffItem, reviewWriteOffs, movementHistory, backupManagement,
-    writeOffPage, movementPage, backupPage
+    writeOffPage, movementPage, backupPage, labPage, labFirst, labSort, labGroup, labRestock, labMemory, labReset, labRun, labSource, labSize, labRepeat, labHits
 };
 
 const wchar_t* const windowClass = L"SupermarketInventoryDashboard";
@@ -192,6 +196,7 @@ HWND child(HWND owner, const wchar_t* type, const wchar_t* title, int id, DWORD 
                            GetModuleHandleW(nullptr), nullptr);
 }
 
+#include "tools.inc"
 struct Form {
     enum Mode { Add, Edit, Receive, Issue, Random, WriteOff };
     Mode mode;
@@ -199,7 +204,7 @@ struct Form {
     Product product;
     HFONT type;
     Scale scale;
-    std::array<HWND, 6> fields{};
+    std::array<HWND, 7> fields{};
     HWND error = nullptr;
     HBRUSH background = CreateSolidBrush(canvas);
     HBRUSH fieldBackground = CreateSolidBrush(tableBase);
@@ -238,13 +243,19 @@ struct Form {
         HWND result = child(dialog, typeName, label, id, style, extended);
         SendMessageW(result, WM_SETFONT, reinterpret_cast<WPARAM>(type), FALSE);
         scale.place(result, x, y, width, height);
-        if (id >= 300 && id < 306) {
+        if (id >= 300 && id < 307) {
             SetWindowSubclass(result, inputProcedure, 1,
                               reinterpret_cast<DWORD_PTR>(this));
         }
         return result;
     }
 
+    HWND choices(HWND dialog,int id,int y,std::set<std::wstring> options,const std::wstring& current){
+        HWND combo=control(dialog,L"COMBOBOX",L"",id,WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWN|CBS_AUTOHSCROLL,148,y,246,220);
+        for(auto& option:options) SendMessageW(combo,CB_ADDSTRING,0,(LPARAM)option.c_str());
+        SetWindowTextW(combo,current.c_str());
+        return combo;
+    }
     void initialize(HWND dialog) {
         SetWindowTextW(dialog, title());
         styleTitleBar(dialog);
@@ -260,13 +271,21 @@ struct Form {
                 control(dialog, L"STATIC", labels[index], 0, SS_CENTERIMAGE, 24, y, 116, 32);
                 const DWORD editStyle = WS_TABSTOP | ES_AUTOHSCROLL |
                     (mode == Edit && index == 0 ? ES_READONLY : 0);
-                fields[index] = control(dialog, L"EDIT", values[index].c_str(), 300 + index,
+                if(index==2){
+                    std::set<std::wstring> options={L"饮料",L"食品",L"生鲜",L"肉类",L"日用品",L"零食",L"其他"};
+                    for(auto& p:list.items())options.insert(wide(p.category));
+                    fields[index]=choices(dialog,302,y,options,values[index]);
+                }else fields[index] = control(dialog, L"EDIT", values[index].c_str(), 300 + index,
                                         editStyle, 148, y, 246, 32, WS_EX_CLIENTEDGE);
                 y += 44;
             }
+            control(dialog,L"STATIC",L"到期日（选填）",0,SS_CENTERIMAGE,24,y,124,32);
+            fields[6]=control(dialog,L"EDIT",wide(product.expiry).c_str(),306,WS_TABSTOP|ES_AUTOHSCROLL,148,y,246,32,WS_EX_CLIENTEDGE);
+            SendMessageW(fields[6],EM_SETCUEBANNER,TRUE,(LPARAM)L"YYYY-MM-DD");
+            y+=44;
         } else {
             const std::wstring subject = mode == Random
-                ? L"剩余容量 " + number(MAX_PRODUCTS - list.size) + L" 种"
+                ? L"剩余容量 " + number(MAX_PRODUCTS - list.count()) + L" 种"
                 : wide(product.id) + L"  ·  " + wide(product.name) + L"  ·  当前库存 " + number(product.stock);
             control(dialog, L"STATIC", subject.c_str(), 0, SS_CENTERIMAGE | SS_ENDELLIPSIS,
                     24, y, 370, 30);
@@ -278,8 +297,7 @@ struct Form {
             if (mode == WriteOff) {
                 control(dialog, L"STATIC", L"报损原因", 0, SS_CENTERIMAGE,
                         24, y, 116, 32);
-                fields[1] = control(dialog, L"EDIT", L"", 301,
-                    WS_TABSTOP | ES_AUTOHSCROLL, 148, y, 246, 32, WS_EX_CLIENTEDGE);
+                fields[1]=choices(dialog,301,y,{L"破损",L"丢失",L"过期",L"变质",L"运输损坏",L"其他"},L"");
                 y += 44;
             }
         }
@@ -301,6 +319,7 @@ struct Form {
     }
 
     bool validateField(int index) {
+        if(index==6)return validExpiry(utf8(readText(fields[6])))||reject(6,L"请按 YYYY-MM-DD 填写有效日期，或留空。");
         if (mode == Edit && index == 0) return true;
         if (mode == Add || mode == Edit) {
             if (index < 3) {
@@ -317,6 +336,7 @@ struct Form {
                 if (index == 0) {
                     int existing = -1;
                     const Status status = findById(list, utf8(value), existing);
+                    if(list.trash().count(utf8(value)))return reject(index,L"此编号在回收站中，请先恢复商品。");
                     if (status == Status::Ok)
                         return reject(index, statusText(Status::DuplicateId));
                     if (status != Status::NotFound)
@@ -348,7 +368,7 @@ struct Form {
             long long maximum = MAX_STOCK;
             if (mode == Receive) maximum = MAX_STOCK - product.stock;
             if (mode == Issue || mode == WriteOff) maximum = product.stock;
-            if (mode == Random) maximum = std::min(MAX_PRODUCTS, MAX_PRODUCTS - list.size);
+            if (mode == Random) maximum = std::min(MAX_PRODUCTS, MAX_PRODUCTS - list.count());
             long long value = 0;
             if (maximum < 1) {
                 const std::wstring reason = mode == Random
@@ -404,13 +424,13 @@ struct Form {
             readInteger(fields[5], MAX_STOCK, warning);
             if (mode == Add) readInteger(fields[4], MAX_STOCK, stock);
             if (mode == Add) product.id = utf8(readText(fields[0]));
+            product.expiry=utf8(readText(fields[6]));
             product.name = utf8(readText(fields[1]));
             product.category = utf8(readText(fields[2]));
             product.stock = static_cast<int>(stock);
             product.warningStock = static_cast<int>(warning);
             status = mode == Add ? addProduct(list, product)
-                : updateProductInfo(list, product.id, product.name, product.category,
-                                    product.priceFen, product.warningStock);
+                : (list.replace(list.locate(product.id),product)?Status::Ok:Status::InvalidInput);
         } else {
             long long parsed = 0;
             readInteger(fields[0], MAX_STOCK, parsed);
@@ -482,9 +502,14 @@ struct Form {
 };
 
 class Dashboard {
+    friend struct ShelfTest;
 public:
     Dashboard() = default;
+    HANDLE animationTimer() const {return animating?frameTimer:nullptr;}
+    void tick(){ if(animating) animate(); }
     ~Dashboard() {
+        cancelLab=true;if(task.valid())task.wait();
+        if(frameTimer)CloseHandle(frameTimer);
         for (HFONT type : {regular, strong, icon, controlsFont}) {
             DeleteObject(type);
         }
@@ -527,7 +552,7 @@ private:
     static constexpr int cardTextPadding = 12;
     HWND window = nullptr;
     HINSTANCE appInstance = nullptr;
-    std::array<HWND, backupPage + 1> controls{};
+    std::array<HWND, labHits + 1> controls{};
     HFONT regular = font(15);
     HFONT strong = font(16, FW_SEMIBOLD);
     HFONT icon = font(17, FW_NORMAL, L"Segoe MDL2 Assets");
@@ -536,14 +561,17 @@ private:
     HBRUSH inputBrush = CreateSolidBrush(tableBase);
     Scale scale;
     InventorySurface surface;
-    float lightX = 0, lightY = 0, lightAmount = 0;
     float pointerX = 0, pointerY = 0;
     std::array<float, 5> cardHover{};
     std::array<float, 2> panelHover{};
     int hoveredCard = -1;
     int hoveredPanel = -1;
     int selectedHealth = -1;
-    ULONGLONG lastFrame = 0;
+    using FrameClock=std::chrono::steady_clock;
+    FrameClock::time_point lastFrame{};
+    // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION is supported since Windows 10 1803.
+    HANDLE frameTimer=CreateWaitableTimerExW(nullptr,nullptr,0x2,TIMER_MODIFY_STATE|SYNCHRONIZE);
+    bool switching=false;
     bool trackingPointer = false;
     bool animating = false;
     float chartIntro = 1.0f;
@@ -552,7 +580,9 @@ private:
     int page = overview;
     int sortColumn = -1;
     bool ascending = true;
+    int dueSoon=0;
     bool dirty = false;
+#include "actions.inc"
     ProductList list;
     std::vector<LossRequest> lossRequests;
     std::vector<StockMovement> movements;
@@ -588,21 +618,23 @@ private:
         std::wstring value;
     };
 
+#include "shelf.inc"
+#include "lab.inc"
     int left() const { return rail + gutter; }
     int bodyWidth() const { return width - left() - gutter; }
     int cardHeight() const { return height < 690 ? 106 : 126; }
     int cardTop() const { return 168; }
-    bool showCards() const { return page == overview || page == reports; }
+    bool showCards() const { return page == overview; }
     int chartTop() const { return showCards() ? cardTop() + cardHeight() + 15 : cardTop(); }
     int chartHeight() const { return height < 690 ? 176 : 204; }
-    int tableTop() const { return chartTop() + (showCharts() ? chartHeight() + 15 : 0); }
+    int tableTop() const { if(page==reports)return cardTop()+shelfHeight()+15; return chartTop() + (showCharts() ? chartHeight() + 15 : 0); }
     bool showCharts() const {
-        return (page == overview || page == reports) && width >= 765 &&
+        return page == overview && width >= 765 &&
                height >= (splitToolbar() && page != reports ? 645 : 600);
     }
     bool isNavigationPage(int value) const {
         return value == overview || value == products || value == alerts || value == reports
-            || value == writeOffPage || value == movementPage || value == backupPage;
+            || value == writeOffPage || value == movementPage || value == backupPage || value==labPage;
     }
     bool isOperationalPage() const {
         return page == writeOffPage || page == movementPage || page == backupPage;
@@ -679,29 +711,45 @@ private:
 
     LRESULT handle(UINT message, WPARAM wp, LPARAM lp) {
         switch (message) {
-            case WM_CREATE: scale.dpi = GetDpiForWindow(window); setup(); return 0;
+            case WM_CREATE: scale.dpi = GetDpiForWindow(window); setup(); menus(); SetWindowTextW(window,L"超市商品库存管理系统 · 只读访客"); return 0;
             case WM_SIZE:
                 if (wp != SIZE_MINIMIZED) layout();
                 else {
                     stopAnimation();
                     trackingPointer = false;
-                    lightAmount = 0;
                 }
                 return 0;
+            case WM_MOUSEWHEEL:
+                if(page==reports){
+                    POINT pt={short(LOWORD(lp)),short(HIWORD(lp))};ScreenToClient(window,&pt);
+                    int y=scale.logical(pt.y);
+                    if(y>=cardTop() && y<tableTop()){
+                        scrollRack(GET_WHEEL_DELTA_WPARAM(wp)>0?-1:1);return 0;
+                    }
+                }
+                return DefWindowProcW(window,message,wp,lp);
             case WM_MOUSEMOVE:
+                if(page==labPage){labMouse(scale.logical(short(LOWORD(lp))),scale.logical(short(HIWORD(lp))),false);return 0;}
                 moveReflection(static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)));
                 return 0;
             case WM_MOUSELEAVE:
+                if(page==labPage){hoverSample=-1;trackingPointer=false;InvalidateRect(window,nullptr,FALSE);return 0;}
+                hotBasket=-1;
                 trackingPointer = false;
                 hoveredCard = -1;
                 hoveredPanel = -1;
                 startAnimation();
                 return 0;
             case WM_LBUTTONUP:
+                if(page==labPage){labMouse(scale.logical(short(LOWORD(lp))),scale.logical(short(HIWORD(lp))),true);return 0;}
+                if(page==reports){
+                    chooseBasket(shelfHit(scale.logical(short(LOWORD(lp))),scale.logical(short(HIWORD(lp)))));
+                    return 0;
+                }
                 handleHealthClick(static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)));
                 return 0;
             case WM_TIMER:
-                if (wp == reflectionTimer) animate();
+                if (wp == reflectionTimer) tick();
                 return 0;
             case WM_DPICHANGED: {
                 scale.dpi = HIWORD(wp);
@@ -737,6 +785,9 @@ private:
                 SetBkColor(dc, tableBase);
                 return reinterpret_cast<LRESULT>(inputBrush);
             }
+            case WM_APP+52: finishLab();return 0;
+            case WM_APP+38: pending=-1; notice=L"已取消选择"; InvalidateRect(window,nullptr,FALSE); return 0;
+            case WM_APP+37: if(admin && isProductPage()) openForm(Form::Mode(wp)); return 0;
             case WM_COMMAND: command(LOWORD(wp), HIWORD(wp)); return 0;
             case WM_NOTIFY: return notify(*reinterpret_cast<NMHDR*>(lp));
             case WM_CLOSE:
@@ -773,6 +824,7 @@ private:
                                        BS_OWNERDRAW | WS_TABSTOP);
         controls[backupPage] = child(window, L"BUTTON", L"备份与恢复", backupPage,
                                      BS_OWNERDRAW | WS_TABSTOP);
+        initLab();
         controls[inventoryTable] = child(window, WC_LISTVIEWW, L"", inventoryTable,
                                          WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
                                          LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS);
@@ -850,11 +902,11 @@ private:
         }
     }
 
-    Status persistStockChange(const std::string& productId, MovementKind kind, int quantity) {
+    Status persistStockChange(const std::string& productId, MovementKind kind, int quantity,const std::string& reason="") {
         if (!inventoryReady || !historyReady || inventoryPath.empty()) return Status::FileError;
         const ProductList previousList = list;
         const std::vector<StockMovement> previousMovements = movements;
-        Status status = recordStockMovement(list, movements, productId, kind, quantity);
+        Status status = recordStockMovement(list, movements, productId, kind, quantity,reason);
         if (status != Status::Ok) return status;
 
         status = saveToFile(list, inventoryPath);
@@ -884,7 +936,7 @@ private:
         HFONT previous = controlsFont;
         controlsFont = font(scale.pixels(15));
         const WPARAM handle = reinterpret_cast<WPARAM>(controlsFont);
-        for (int id = overview; id <= backupPage; ++id) {
+        for (int id = overview; id <= labHits; ++id) {
             if (controls[id]) SendMessageW(controls[id], WM_SETFONT, handle, TRUE);
         }
         if (table()) {
@@ -903,39 +955,66 @@ private:
         if (previous) DeleteObject(previous);
     }
 
-    void layout() {
+    void layout(bool pageChanged=false) {
         if (!table()) return;
         RECT client{};
         GetClientRect(window, &client);
         width = scale.logical(client.right);
         height = scale.logical(client.bottom);
+        if(page==reports)revealCategory();
         if (width < 490 || height < 340) return;
-        const auto place = [this](HWND control, int x, int y, int w, int h) {
-            scale.place(control, x, y, w, h);
+        struct Placement {HWND control;RECT bounds;UINT flags;};
+        std::vector<Placement> changes;
+        changes.reserve(24);
+        auto place=[&](HWND control,int x,int y,int w,int h){
+            int id=GetDlgCtrlID(control);
+            bool show=true;
+            if(id>=labFirst && id<=labHits)show=page==labPage;
+            if(id==importFile||id==saveFile||id==inventoryTable)show=page!=labPage;
+            if(id==sampleFile)show=height>=580;
+            if((id>=addItem && id<=categoryField)||id==writeOffItem)show=isProductPage();
+            if(id==reviewWriteOffs)show=page==writeOffPage;
+            if(id==movementHistory)show=page==movementPage;
+            if(id==backupManagement)show=page==backupPage;
+            bool visible=(GetWindowLongW(control,GWL_STYLE)&WS_VISIBLE)!=0;
+            // WM_SETREDRAW temporarily removes WS_VISIBLE from the list.
+            UINT flags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOREDRAW|SWP_NOCOPYBITS;
+            if((control!=table() || !show) && show!=visible)flags|=show?SWP_SHOWWINDOW:SWP_HIDEWINDOW;
+            if(!show && !visible)return;
+            RECT bounds=scale.rect(area(x,y,w,h));
+            RECT old{};GetWindowRect(control,&old);MapWindowPoints(nullptr,window,(POINT*)&old,2);
+            if(!show || EqualRect(&old,&bounds)){
+                if(!(flags&(SWP_SHOWWINDOW|SWP_HIDEWINDOW)))return;
+                flags|=SWP_NOSIZE|SWP_NOMOVE;
+            }
+            changes.push_back({control,bounds,flags});
         };
-
+        if(!pageChanged){
         const int navigationIds[] = {overview, products, alerts, reports,
-                                     writeOffPage, movementPage, backupPage};
+                                     writeOffPage, movementPage, backupPage, labPage};
         for (int id : navigationIds) {
             int position = id - overview;
             if (id == writeOffPage) position = 4;
             else if (id == movementPage) position = 5;
             else if (id == backupPage) position = 6;
-            place(controls[id], 18, 113 + position * 49, rail - 36, 41);
+            else if(id==labPage)position=7;
+            int stride=std::min(49,(height-(height>=580?184:102))/8);
+            place(controls[id],18,96+position*stride,rail-36,std::min(41,stride-3));
         }
+        place(controls[sampleFile], 25, height - 66, rail - 35, 34);
+        }
+        for(int i=0;i<5;i++)place(controls[labFirst+i],left()+i*bodyWidth()/5,68,bodyWidth()/5,36);
+        place(controls[labReset],width-gutter-220,14,85,38);
+        place(controls[labRun],width-gutter-125,14,125,38);
+        for(int i=0;i<4;i++)place(controls[labSource+i],left()+i*labCell()+labLabel(),116,labCell()-labLabel()-7,28);
         place(controls[importFile], width - gutter - 225, 14, 105, 38);
         place(controls[saveFile], width - gutter - 110, 14, 110, 38);
-        place(controls[sampleFile], 25, height - 66, rail - 35, 34);
 
         const int top = tableTop();
         const int x = left() + 16;
         const int right = width - gutter - 16;
         const bool reportPage = page == reports;
         const bool productPage = page == products || page == alerts || page == overview;
-        for (int id = addItem; id <= categoryField; ++id) {
-            ShowWindow(controls[id], productPage ? SW_SHOWNA : SW_HIDE);
-        }
-        ShowWindow(controls[writeOffItem], productPage ? SW_SHOWNA : SW_HIDE);
         const bool split = splitToolbar();
         const int searchWidth = this->searchWidth();
         const int selectCategoryX = x + searchWidth + 16;
@@ -950,12 +1029,6 @@ private:
         place(controls[receiveStock], actionsX - 287, actionsY, 47, 34);
         place(controls[editItem], actionsX - 342, actionsY, 47, 34);
         place(controls[writeOffItem], actionsX - 442, actionsY, 94, 34);
-        const bool needsReviewButton = page == writeOffPage;
-        const bool needsMovementButton = page == movementPage;
-        const bool needsBackupButton = page == backupPage;
-        ShowWindow(controls[reviewWriteOffs], needsReviewButton ? SW_SHOWNA : SW_HIDE);
-        ShowWindow(controls[movementHistory], needsMovementButton ? SW_SHOWNA : SW_HIDE);
-        ShowWindow(controls[backupManagement], needsBackupButton ? SW_SHOWNA : SW_HIDE);
         place(controls[reviewWriteOffs], right - 110, top + 8, 110, 34);
         place(controls[movementHistory], right - 110, top + 8, 110, 34);
         place(controls[backupManagement], right - 110, top + 8, 110, 34);
@@ -968,24 +1041,39 @@ private:
         const int tableY = top + (reportPage ? 48 : split ? 130 : 89);
         const int tableWidth = bodyWidth() - 32;
         place(table(), x, tableY, tableWidth, std::max(30, height - footer - tableY - 39));
+        HDWP batch=BeginDeferWindowPos(int(changes.size()));
+        for(const auto& c:changes){
+            if(!batch)break;
+            const auto& b=c.bounds;
+            batch=DeferWindowPos(batch,c.control,nullptr,b.left,b.top,b.right-b.left,b.bottom-b.top,c.flags);
+        }
+        if(!batch || !EndDeferWindowPos(batch)){
+            for(const auto& c:changes){
+                const auto& b=c.bounds;
+                SetWindowPos(c.control,nullptr,b.left,b.top,b.right-b.left,b.bottom-b.top,c.flags);
+            }
+        }
         const int stockWidths[] = {14, 24, 15, 13, 11, 11, 12};
-        const int reportWidths[] = {35, 18, 20, 27};
+        const int reportWidths[] = {17, 26, 16, 15, 13, 13};
         const int usable = scale.pixels(tableWidth) - GetSystemMetricsForDpi(SM_CXVSCROLL, scale.dpi);
         for (int column = 0; column < Header_GetItemCount(ListView_GetHeader(table())); ++column) {
             const int fraction = reportPage ? reportWidths[column] : stockWidths[column];
-            ListView_SetColumnWidth(table(), column, usable * fraction / 100);
+            int requested=usable*fraction/100;
+            if(ListView_GetColumnWidth(table(),column)!=requested)
+                ListView_SetColumnWidth(table(),column,requested);
         }
-        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+        if(!pageChanged)RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_NOERASE|RDW_ALLCHILDREN);
     }
 
     void rebuildColumns() {
-        while (ListView_DeleteColumn(table(), 0)) {}
+        int previous=Header_GetItemCount(ListView_GetHeader(table()));
         const wchar_t* stock[] = {L"商品编号", L"商品名称", L"类别", L"单价（元）", L"库存", L"预警值", L"库存状态"};
-        const wchar_t* report[] = {L"商品类别", L"商品种类", L"库存数量", L"库存金额（元）"};
+        const wchar_t* report[] = {L"商品编号", L"商品名称", L"单价（元）", L"库存", L"预警值", L"库存状态"};
         const wchar_t* requests[] = {L"申请编号", L"商品编号", L"报损数量", L"原因", L"申请时间", L"状态", L"流水号"};
-        const wchar_t* movementColumns[] = {L"流水号", L"时间", L"商品编号", L"类型", L"数量", L"库存变化", L"报损申请"};
+        const wchar_t* movementColumns[] = {L"流水号", L"时间", L"商品编号", L"类型", L"变化", L"变动前后", L"报损申请"};
         const wchar_t* backupColumns[] = {L"项目", L"状态", L"位置", L"说明"};
-        const int count = page == reports || page == backupPage ? 4 : 7;
+        const int count = page == reports ? 6 : page == backupPage ? 4 : 7;
+        while(previous>count){--previous;ListView_DeleteColumn(table(),previous);}
         for (int i = 0; i < count; ++i) {
             LVCOLUMNW column{};
             column.mask = LVCF_TEXT | LVCF_FMT;
@@ -994,12 +1082,13 @@ private:
                 : page == movementPage ? movementColumns[i]
                 : page == backupPage ? backupColumns[i] : stock[i];
             column.pszText = const_cast<wchar_t*>(label);
-            column.fmt = (page == reports ? i > 0
+            column.fmt = (page == reports ? i>=2 && i<=4
                 : page == writeOffPage ? i == 0 || i == 2 || i == 6
                 : page == movementPage ? i == 0 || i == 4
                 : page == backupPage ? false : i >= 3 && i <= 5)
                 ? LVCFMT_RIGHT : LVCFMT_LEFT;
-            ListView_InsertColumn(table(), i, &column);
+            if(i<previous)ListView_SetColumn(table(),i,&column);
+            else ListView_InsertColumn(table(), i, &column);
         }
     }
 
@@ -1051,6 +1140,7 @@ private:
     void refreshData(bool animateCharts = false) {
         calculateStatistics(list, totals);
         calculateCategoryStatistics(list, categories);
+        rebuildShelf();
         featured.resize(std::min<std::size_t>(4, categories.size()));
         std::partial_sort_copy(categories.begin(), categories.end(), featured.begin(), featured.end(),
                                [](const CategoryStatistics& a, const CategoryStatistics& b) {
@@ -1059,8 +1149,12 @@ private:
         });
         findLowStock(list, low);
         outOfStockCount = 0;
-        for (int i = 0; i < list.size; ++i) {
-            if (list.data[i].stock == 0) ++outOfStockCount;
+        dueSoon=0;
+        const auto cutoff=utf8(datePlus(7));
+        for(const auto& item:list.items())
+            if(item.stock>0 && !item.expiry.empty() && item.expiry<=cutoff) ++dueSoon;
+        for (int i = 0; i < list.count(); ++i) {
+            if (list.items()[i].stock == 0) ++outOfStockCount;
         }
         HWND combo = controls[categoryField];
         const int selection = static_cast<int>(SendMessageW(combo, CB_GETCURSEL, 0, 0));
@@ -1077,7 +1171,7 @@ private:
             if (prior == category.category) restore = static_cast<int>(filters.size());
         }
         SendMessageW(combo, CB_SETCURSEL, restore, 0);
-        if (animateCharts) {
+        if (animateCharts && showCharts()) {
             chartIntro = 0.0f;
             startAnimation();
         }
@@ -1098,9 +1192,11 @@ private:
     }
 
     void refreshTable() {
-        SendMessageW(table(), WM_SETREDRAW, FALSE, 0);
+        if(page==labPage)return;
+        if(!switching)SendMessageW(table(), WM_SETREDRAW, FALSE, 0);
         ListView_DeleteAllItems(table());
         visible.clear();
+
         if (page == backupPage) {
             insertRow(0, {L"最近自动备份", autoBackupStatus.result == "success" ? L"成功" : L"失败",
                           wide(autoBackupStatus.backupPath), wide(autoBackupStatus.message)});
@@ -1123,28 +1219,36 @@ private:
                 const wchar_t* kind = movement->kind == MovementKind::StockIn ? L"入库"
                     : movement->kind == MovementKind::StockOut ? L"普通出库" : L"报损出库";
                 insertRow(row++, {number(movement->movementId), wide(movement->createdAt),
-                    wide(movement->productId), kind, number(movement->quantity),
+                    wide(movement->productId), movement->reason=="库存盘点"?L"盘点":kind, (movement->quantityAfter>movement->quantityBefore?L"+":L"")+std::to_wstring(movement->quantityAfter-movement->quantityBefore),
                     number(movement->quantityBefore) + L" → " + number(movement->quantityAfter),
                     movement->lossRequestId ? number(movement->lossRequestId) : L"—"});
             }
         } else if (page == reports) {
             int row = 0;
-            for (const auto& category : categories) {
-                insertRow(row++, {wide(category.category), number(category.totals.productKinds),
-                                  number(category.totals.totalStock), money(category.totals.totalValueFen, false)});
+            visible=list.category(selectedCategory);
+            for(const auto& p:visible){
+                insertRow(row++,{wide(p.id),wide(p.name),money(p.priceFen,false),number(p.stock),number(p.warningStock),
+                    stockRank(p)==0?L"缺货":stockRank(p)==1?L"低库存":L"正常"});
             }
         } else if (page == overview || page == products || page == alerts) {
             const std::string keyword = utf8(readText(controls[searchField]));
             const int filter = static_cast<int>(SendMessageW(controls[categoryField], CB_GETCURSEL, 0, 0));
             std::vector<Product> candidates;
-            if (sortColumn == 3 || sortColumn == 4) {
+            const bool limited=minPrice||minQty||maxPrice!=MAX_PRICE_FEN||maxQty!=MAX_STOCK;
+            if(limited){
+                candidates=list.range(minPrice,maxPrice,minQty,maxQty);
+                if(sortColumn==3&&!ascending) std::reverse(candidates.begin(),candidates.end());
+                if(sortColumn==4)std::stable_sort(candidates.begin(),candidates.end(),[this](const Product& a,const Product& b){return ascending?a.stock<b.stock:a.stock>b.stock;});
+            }else if (sortColumn == 3 || sortColumn == 4) {
                 sortProducts(list, sortColumn == 3 ? SortKey::Price : SortKey::Stock, ascending, candidates);
             } else {
-                candidates.assign(list.data, list.data + list.size);
+                if(filter>0 && filter<=int(filters.size())) candidates=list.category(filters[filter-1]);
+                else if(page==alerts)candidates=list.alerts();
+                else candidates=list.items();
             }
             for (const auto& item : candidates) {
                 if (page == alerts && item.stock > item.warningStock) continue;
-                if (filter > 0 && item.category != filters[filter - 1]) continue;
+                if (filter > 0 && (filter>int(filters.size())||item.category != filters[filter - 1])) continue;
                 if (!keyword.empty() && item.id != keyword && item.name.find(keyword) == std::string::npos) continue;
                 visible.push_back(item);
             }
@@ -1169,8 +1273,9 @@ private:
             }
         }
         updateSelection();
+        if(switching)return;
         SendMessageW(table(), WM_SETREDRAW, TRUE, 0);
-        InvalidateRect(table(), nullptr, TRUE);
+        RedrawWindow(table(),nullptr,nullptr,RDW_INVALIDATE|RDW_NOERASE|RDW_ALLCHILDREN);
         InvalidateRect(window, nullptr, FALSE);
     }
 
@@ -1179,8 +1284,7 @@ private:
     }
 
     void updateSelection() {
-        const bool selected = (page == overview || page == products || page == alerts)
-            && ListView_GetNextItem(table(), -1, LVNI_SELECTED) >= 0;
+        const bool selected = isProductPage() && !visible.empty();
         const bool canChangeStock = selected && inventoryReady && historyReady;
         EnableWindow(controls[editItem], selected);
         EnableWindow(controls[receiveStock], canChangeStock);
@@ -1230,7 +1334,15 @@ private:
 
     LRESULT notify(const NMHDR& header) {
         if (header.hwndFrom != table()) return 0;
-        if (header.code == LVN_ITEMCHANGED) updateSelection();
+        if(header.code==NM_CLICK && pending>=0 && isProductPage()){
+            int row=reinterpret_cast<const NMITEMACTIVATE&>(header).iItem;
+            if(row>=0 && row<int(visible.size())){
+                ListView_SetItemState(table(),row,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+                int mode=pending;pending=-1;notice=L"就绪";
+                PostMessageW(window,WM_APP+37,mode,0);
+            }
+        }
+        if (!switching && header.code == LVN_ITEMCHANGED) updateSelection();
         if (header.code == LVN_COLUMNCLICK && (isProductPage() || page == writeOffPage
                                                 || page == movementPage)) {
             const int column = reinterpret_cast<const NMLISTVIEW&>(header).iSubItem;
@@ -1247,7 +1359,7 @@ private:
             }
             refreshTable();
         }
-        if (header.code == NM_DBLCLK && isProductPage()) openForm(Form::Edit);
+        if (header.code == NM_DBLCLK && isProductPage() && pending<0 && ListView_GetNextItem(table(),-1,LVNI_SELECTED)>=0) openForm(Form::Edit);
         if (header.code != NM_CUSTOMDRAW) return 0;
         auto& draw = const_cast<NMLVCUSTOMDRAW&>(reinterpret_cast<const NMLVCUSTOMDRAW&>(header));
         if (draw.nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
@@ -1257,7 +1369,7 @@ private:
             return CDRF_NOTIFYSUBITEMDRAW;
         }
         if (draw.nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM) &&
-            page != reports && draw.iSubItem == 6 && draw.nmcd.dwItemSpec < visible.size()) {
+            draw.iSubItem == (page==reports?5:6) && draw.nmcd.dwItemSpec < visible.size()) {
             const int rank = stockRank(visible[draw.nmcd.dwItemSpec]);
             draw.clrText = rank == 0 ? danger : rank == 1 ? RGB(112, 84, 0) : RGB(25, 104, 57);
         }
@@ -1265,27 +1377,46 @@ private:
     }
 
     void setPage(int next) {
+        if(pending>=0) notice=L"就绪";
+        pending=-1;
         if (page == next) return;
         const bool changeColumns = page != next &&
             (page == reports || next == reports || isOperationalPage()
              || next == writeOffPage || next == movementPage || next == backupPage);
+        const int previous=page;
+        if(previous==reports)rememberShelf();
+        hoverSample=-1;
+        switching=true;
+        if(next!=labPage)SendMessageW(table(),WM_SETREDRAW,FALSE,0);
+        stopAnimation();
+        cardHover.fill(0);panelHover.fill(0);
         page = next;
+        hotBasket=-1;std::fill(lift.begin(),lift.end(),0.f);
         hoveredCard = -1;
         hoveredPanel = -1;
         selectedHealth = -1;
-        if (page == overview || page == reports) {
+        chartIntro=1.f;
+        if (page == overview && showCharts()) {
             chartIntro = 0.0f;
             startAnimation();
         }
-        if (changeColumns) {
+        if(page==reports)startAnimation();
+        if (changeColumns || previous==labPage) {
             sortColumn = -1;
             rebuildColumns();
         }
-        layout();
-        refreshTable();
-        const int navigation[] = {overview, products, alerts, reports,
-                                  writeOffPage, movementPage, backupPage};
-        for (int id : navigation) InvalidateRect(controls[id], nullptr, TRUE);
+        layout(true);
+        if(page!=labPage)refreshTable();
+        if(page!=labPage)SendMessageW(table(),WM_SETREDRAW,TRUE,0);
+        if(page==labPage)ShowWindow(table(),SW_HIDE);
+        else if(previous==labPage)ShowWindow(table(),SW_SHOWNA);
+        switching=false;
+        // Publish the completed layout once. Keep the sidebar and title bar intact.
+        int y=previous==labPage||page==labPage?0:72;
+        RECT content=scale.rect(area(rail,y,width-rail,height-y));
+        RedrawWindow(window,&content,nullptr,RDW_INVALIDATE|RDW_NOERASE|RDW_ALLCHILDREN);
+        InvalidateRect(controls[previous],nullptr,FALSE);
+        InvalidateRect(controls[next],nullptr,FALSE);
     }
 
     bool confirmDiscard(const wchar_t* action) {
@@ -1324,7 +1455,7 @@ private:
             status = loadFromFile(imported, location);
             if (status == Status::Ok)
                 status = saveActiveInventoryPath(location, inventoryPathConfig);
-            if (status == Status::Ok) list = imported;
+            if (status == Status::Ok) {list = std::move(imported);resetSteps();}
         }
         if (status != Status::Ok) {
             MessageBoxW(window, statusText(status), save ? L"保存失败" : L"导入失败", MB_ICONWARNING);
@@ -1339,10 +1470,16 @@ private:
     }
 
     void openForm(Form::Mode mode) {
+        if(!authorized())return;
+        pending=-1;
         Product selected;
         if (mode != Form::Add && mode != Form::Random) {
             const int row = ListView_GetNextItem(table(), -1, LVNI_SELECTED);
-            if (row < 0 || row >= static_cast<int>(visible.size())) return;
+            if (row < 0 || row >= static_cast<int>(visible.size())){
+                pending=mode;
+                notice=std::wstring(L"请点击商品行（Esc 取消） · ")+(mode==Form::WriteOff?L"申请报损":mode==Form::Receive?L"入库":mode==Form::Issue?L"出库":L"编辑");
+                SetFocus(table());InvalidateRect(window,nullptr,FALSE);return;
+            }
             selected = visible[row];
         }
         const auto movementRecorder = [this, selected](MovementKind kind, int quantity) {
@@ -1352,11 +1489,16 @@ private:
             return persistLossRequest(selected.id, quantity, reason, lastSubmittedRequestId);
         };
         Form form(mode, list, selected, scale.dpi, movementRecorder, lossSubmitter);
+        ProductList previous;
+        bool metadata=mode==Form::Add||mode==Form::Edit||mode==Form::Random;
+        if(metadata)previous=list;
         if (!form.open(window, appInstance)) return;
+        if(metadata)remember(std::move(previous));else resetSteps();
         const bool stockChange = mode == Form::Receive || mode == Form::Issue;
         const bool lossRequest = mode == Form::WriteOff;
-        dirty = !stockChange && !lossRequest;
+        dirty = lossRequest ? dirty : !stockChange;
         if (mode == Form::Add || mode == Form::Random) {
+            minPrice=minQty=0;maxPrice=MAX_PRICE_FEN;maxQty=MAX_STOCK;
             SetWindowTextW(controls[searchField], L"");
             SendMessageW(controls[categoryField], CB_SETCURSEL, 0, 0);
             if (page == alerts) setPage(products);
@@ -1370,6 +1512,13 @@ private:
     }
 
     void command(int id, int code) {
+        if(id>=labFirst && id<=labHits){labCommand(id,code);return;}
+        if(id==516)return info(L"商品图标由 OpenMoji 社区设计，未修改原图。\nhttps://openmoji.org/\n图标及组合购物篮采用 CC BY-SA 4.0 授权。\nhttps://creativecommons.org/licenses/by-sa/4.0/");
+        if(id>=501 && id<=515){action(id);return;}
+        if(id==reviewWriteOffs||id==backupManagement||id==importFile||id==saveFile||id==sampleFile){
+            if(!authorized())return;
+            pending=-1;
+        }
         if ((id == searchField && code == EN_CHANGE) ||
             (id == categoryField && code == CBN_SELCHANGE)) {
             refreshTable();
@@ -1378,7 +1527,7 @@ private:
         if (code != BN_CLICKED) return;
         switch (id) {
             case overview: case products: case alerts: case reports:
-            case writeOffPage: case movementPage: case backupPage:
+            case writeOffPage: case movementPage: case backupPage: case labPage:
                 setPage(id);
                 break;
             case addItem: openForm(Form::Add); break;
@@ -1396,7 +1545,7 @@ private:
                 if (showWriteOffReviewDialog(window, appInstance, list, lossRequests,
                                              movements, inventoryPath, historyPath)) {
                     dirty = false;
-                    notice = L"报损审核已保存";
+                    resetSteps();notice = L"报损审核已保存";
                 }
                 refreshData();
                 break;
@@ -1412,7 +1561,7 @@ private:
                     historyReady = true;
                     source = wide(inventoryPath);
                     dirty = false;
-                    notice = L"备份已恢复";
+                    resetSteps();notice = L"备份已恢复";
                     refreshData(true);
                 }
                 break;
@@ -1421,7 +1570,7 @@ private:
             case sampleFile:
                 if (!confirmDiscard(L"载入示例")) break;
                 if (loadSample()) {
-                    notice = L"已载入示例数据";
+                    resetSteps();notice = L"已载入示例数据";
                     refreshData(true);
                 } else {
                     MessageBoxW(window, L"请确认程序同目录下有 data\\sample_products.txt。",
@@ -1450,8 +1599,16 @@ private:
     }
 
     void moveReflection(int x, int y) {
+        if(page!=overview && page!=reports)return;
+        int previousBasket=hotBasket;
+        bool wasHovering=hoveredCard>=0 || hoveredPanel>=0;
         pointerX = scale.logical(x);
         pointerY = scale.logical(y);
+        if(page==reports){
+            hotBasket=shelfHit(pointerX,pointerY);
+            if(hotBasket!=-1)SetCursor(LoadCursorW(nullptr,IDC_HAND));
+            if(hotBasket==previousBasket && trackingPointer)return;
+        }
         hoveredCard = -1;
         hoveredPanel = -1;
         if (showCards() && width >= 490 && height >= 340) {
@@ -1474,50 +1631,59 @@ private:
                 else if (pointerX >= left() + chartWidth() + 15) hoveredPanel = 1;
             }
         }
+        if(page==overview && !wasHovering && hoveredCard<0 && hoveredPanel<0)return;
         if (!trackingPointer) {
             TRACKMOUSEEVENT tracking = {sizeof(tracking), TME_LEAVE, window, 0};
             trackingPointer = TrackMouseEvent(&tracking) != FALSE;
-            if (lightAmount == 0) {
-                lightX = pointerX;
-                lightY = pointerY;
-            }
         }
         startAnimation();
     }
 
     void startAnimation() {
         if (animating) return;
-        lastFrame = GetTickCount64();
-        animating = SetTimer(window, reflectionTimer, 16, nullptr) != 0;
+        if(page!=overview && page!=reports)return;
+        lastFrame=FrameClock::now();
+        if(frameTimer){
+            LARGE_INTEGER delay{};delay.QuadPart=-80000;
+            animating=SetWaitableTimer(frameTimer,&delay,16,nullptr,nullptr,FALSE)!=FALSE;
+            if(animating)return;
+            CloseHandle(frameTimer);frameTimer=nullptr;
+        }
+        animating=SetTimer(window,reflectionTimer,15,nullptr)!=0;
     }
 
     void stopAnimation() {
         if (!animating) return;
-        KillTimer(window, reflectionTimer);
+        if(frameTimer)CancelWaitableTimer(frameTimer);
+        else KillTimer(window,reflectionTimer);
         animating = false;
     }
 
     void animate() {
-        POINT cursor{};
-        GetCursorPos(&cursor);
-        ScreenToClient(window, &cursor);
-        const float cursorX = static_cast<float>(scale.logical(cursor.x));
-        const float cursorY = static_cast<float>(scale.logical(cursor.y));
         if (hoveredPanel >= 0) {
+            POINT cursor{};
+            GetCursorPos(&cursor);
+            ScreenToClient(window,&cursor);
+            int cursorX=scale.logical(cursor.x),cursorY=scale.logical(cursor.y);
             const RECT bounds = panelBounds(hoveredPanel);
             if (cursorX < bounds.left || cursorX >= bounds.right ||
                 cursorY < bounds.top || cursorY >= bounds.bottom) hoveredPanel = -1;
         }
-        const ULONGLONG now = GetTickCount64();
-        const float elapsed = static_cast<float>(now - lastFrame);
+        const auto now=FrameClock::now();
+        const float elapsed=std::chrono::duration<float,std::milli>(now-lastFrame).count();
         lastFrame = now;
-        const float step = 1 - std::exp(-elapsed / 74);
-        const float goal = trackingPointer ? 1.0f : 0.0f;
-        lightAmount += (goal - lightAmount) * step;
-        lightX += (pointerX - lightX) * step;
-        lightY += (pointerY - lightY) * step;
+        const float step = 1 - std::exp(-elapsed / 53.f);
         chartIntro = std::min(1.0f, chartIntro + elapsed / 340.0f);
-        bool cardsSettled = true;
+        bool cardsSettled = page!=reports || advanceGoods(elapsed);
+        if(page==reports){
+            const auto r=rack();
+            for(int j=r.first;j<r.first+r.slots && j<int(lift.size());++j){
+                float goalLift=hotBasket==j?1.f:0.f;
+                lift[j]+=(goalLift-lift[j])*step;
+                if(std::abs(lift[j]-goalLift)<.01f)lift[j]=goalLift;
+                else cardsSettled=false;
+            }
+        }
         for (int index = 0; index < static_cast<int>(cardHover.size()); ++index) {
             const float target = index == hoveredCard ? 1.0f : 0.0f;
             cardHover[index] += (target - cardHover[index]) * step;
@@ -1530,22 +1696,23 @@ private:
             if (std::abs(target - panelHover[index]) < .012f) panelHover[index] = target;
             else cardsSettled = false;
         }
-        if (std::abs(goal - lightAmount) < .012f &&
-            std::abs(pointerX - lightX) < .5f && std::abs(pointerY - lightY) < .5f && cardsSettled &&
-            chartIntro >= 1.0f) {
-            lightAmount = goal;
-            lightX = pointerX;
-            lightY = pointerY;
+        if (cardsSettled && chartIntro >= 1.0f) {
             stopAnimation();
         }
-        InvalidateRect(window, nullptr, FALSE);
+        RECT band=animationBand();
+        InvalidateRect(window,&band,FALSE);
+    }
+
+    RECT animationBand() const {
+        return scale.rect(page==reports?area(left()-1,cardTop()-1,bodyWidth()+2,shelfHeight()+2)
+            :area(left()-14,cardTop()-9,bodyWidth()+28,tableTop()-cardTop()+8));
     }
 
     void drawButton(const DRAWITEMSTRUCT& draw) {
         const int id = static_cast<int>(draw.CtlID);
         const bool navigation = isNavigationPage(id);
         const bool onSidebar = navigation || id == sampleFile;
-        const bool primary = id == addItem || id == saveFile || id == writeOffItem;
+        const bool primary = id==labRun || id == addItem || id == saveFile || id == writeOffItem;
         const bool disabled = (draw.itemState & ODS_DISABLED) != 0;
         const bool pressed = (draw.itemState & ODS_SELECTED) != 0;
         const bool hovered = (draw.itemState & ODS_HOTLIGHT) != 0;
@@ -1582,10 +1749,14 @@ private:
             FrameRect(draw.hDC, &bounds, outlineBrush);
             DeleteObject(outlineBrush);
         }
+        if(id>=labFirst && id<=labMemory && id==labFirst+experimentTab){
+            fill(draw.hDC,area(1,bounds.bottom-5,bounds.right-2,4),accent);
+        }
         if (navigation) {
             const wchar_t* symbol = id == overview ? L"\uE80F"
                 : id == products ? L"\uE7B8"
                 : id == alerts ? L"\uE7BA"
+                : id == labPage ? L"\uE9D2"
                 : id == reports ? L"\uE9D9"
                 : id == writeOffPage ? L"\uE8A7"
                 : id == movementPage ? L"\uE9D9" : L"\uE713";
@@ -1712,7 +1883,7 @@ private:
             const int bar = static_cast<int>(std::lround(fullBar * intro));
             surface.text(area(plotX + 16, row, 82, 22), wide(featured[i].category), Lettering::Small, ink);
             surface.box(area(barX, row + 8, track, 5), chartTrack);
-            if (bar > 1) surface.box(area(barX, row + 8, bar, 5), i == 0 ? accent : sidebarBase);
+            if (bar > 1) surface.box(area(barX, row + 8, bar, 5), RGB(0, 0, 0));
             surface.text(area(barX + track + 9, row, 89, 22), money(amount), Lettering::Small, ink,
                          DWRITE_TEXT_ALIGNMENT_TRAILING);
         }
@@ -1776,9 +1947,11 @@ private:
         surface.text(area(19, 12, rail - 34, 35), L"超市库存", Lettering::Heading, ink);
         surface.text(area(20, 47, rail - 36, 22), L"商品库存管理", Lettering::Small, ink);
         surface.box(area(rail - 1, 0, 1, height), border);
+        if(page==labPage){drawLab();return;}
         surface.box(area(rail, 71, width - rail, 1), RGB(192, 197, 200));
         surface.text(area(left(), 82, 430, 43), pageTitle(), Lettering::PageTitle, ink);
-        surface.text(area(left(), 125, 540, 22), pageSubtitle(), Lettering::Small, muted);
+        surface.text(area(left(), 125, 540, 22), page==reports?number(shelf.size())+L" 个类别   ·   "+number(list.count())+L" 种商品":pageSubtitle(), Lettering::Small, muted);
+        if(page==reports)drawShelf();
         if (showCards()) drawCards();
         if (showCharts()) drawCharts();
 
@@ -1790,16 +1963,16 @@ private:
             : page == backupPage ? false : visible.empty();
         panel(area(left(), top, bodyWidth(), height - footer - top - 9), false);
         surface.text(area(left() + 16, top + 10, 230, 28),
-                     reportPage ? L"分类明细" : page == alerts ? L"待补货商品"
+                     reportPage ? (selectedCategory.empty()?L"分类明细":wide(selectedCategory)+L" · 商品明细") : page == alerts ? L"待补货商品"
                      : page == writeOffPage ? L"报损申请"
                      : page == movementPage ? L"库存流水"
                      : page == backupPage ? L"数据保护状态" : L"商品明细", Lettering::Heading, ink);
-        const std::wstring count = reportPage ? number(categories.size()) + L" 个类别"
+        const std::wstring count = reportPage ? shelfTotals()
             : page == writeOffPage ? number(lossRequests.size()) + L" 条申请"
             : page == movementPage ? number(movements.size()) + L" 条流水"
             : page == backupPage ? L"自动备份"
             : number(visible.size()) + L" 种商品";
-        surface.text(area(width - gutter - 155, top + 12, 140, 24), count, Lettering::Small, muted,
+        surface.text(reportPage?area(left()+195,top+12,bodyWidth()-210,24):area(width - gutter - 155, top + 12, 140, 24), count, Lettering::Small, reportPage?ink:muted,
                      DWRITE_TEXT_ALIGNMENT_TRAILING);
         if (isProductPage()) {
             const RECT search = area(left() + 16, top + 42, searchWidth(), 34);
@@ -1815,7 +1988,7 @@ private:
                          Lettering::Small, muted, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         surface.text(area(left(), height - footer, bodyWidth() / 2, footer),
-                     source + (dirty ? L"  ·  有未保存的修改" : L""), Lettering::Small, dirty ? RGB(112, 84, 0) : muted);
+                     source + (dirty ? L"  ·  有未保存的修改" : L"") + (dueSoon?L"  ·  临期或过期 "+number(dueSoon)+L" 种":L""), Lettering::Small, dirty ? RGB(112, 84, 0) : muted);
         surface.text(area(left() + bodyWidth() / 2, height - footer, bodyWidth() / 2, footer), notice,
                      Lettering::Small, accent, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
@@ -1825,14 +1998,20 @@ private:
         HDC dc = BeginPaint(window, &info);
         RECT client{};
         GetClientRect(window, &client);
-        if (surface.begin(window, client, scale.dpi)) {
-            drawContent();
-            if (!surface.end()) InvalidateRect(window, nullptr, FALSE);
-        } else if (surface.begin(dc, client, scale.dpi)) {
+        // Direct2D DC targets buffer the frame and honor the WS_CLIPCHILDREN
+        // clipping region. A whole-HWND swap would paint over native lists.
+        RECT band=animationBand();
+        bool partial=(page==overview || page==reports) && EqualRect(&band,&info.rcPaint);
+        if(!IsRectEmpty(&info.rcPaint) && surface.begin(dc,partial?band:client,scale.dpi)){
+            if(partial){
+                surface.clear(canvas);
+                if(page==reports) drawShelf();
+                else {drawCards();if(showCharts())drawCharts();}
+            }else drawContent();
+            if(!surface.end())InvalidateRect(window,nullptr,FALSE);
+        }else if(!IsRectEmpty(&info.rcPaint) && surface.begin(window,client,scale.dpi)){
             drawContent();
             surface.end();
-        } else {
-            fill(dc, client, canvas);
         }
         EndPaint(window, &info);
     }
@@ -1844,11 +2023,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const INITCOMMONCONTROLSEX controls = {sizeof(INITCOMMONCONTROLSEX), ICC_LISTVIEW_CLASSES |
                                             ICC_STANDARD_CLASSES};
     if (!InitCommonControlsEx(&controls)) return 1;
+    struct ComScope { HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED); ~ComScope(){if(SUCCEEDED(hr))CoUninitialize();} } com;
     Dashboard app;
     HWND window = app.create(instance, show);
     if (!window) return 1;
     MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+    for(;;){
+        HANDLE frame=app.animationTimer();
+        DWORD ready=MsgWaitForMultipleObjectsEx(frame?1:0,frame?&frame:nullptr,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        if(ready==WAIT_FAILED)return 1;
+        if(frame && ready==WAIT_OBJECT_0)app.tick();
+        if(!PeekMessageW(&message,nullptr,0,0,PM_REMOVE))continue;
+        if(message.message==WM_QUIT)break;
+        if(message.message==WM_KEYDOWN && message.wParam==VK_ESCAPE){SendMessageW(window,WM_APP+38,0,0);continue;}
         if (!IsDialogMessageW(window, &message)) {
             TranslateMessage(&message);
             DispatchMessageW(&message);

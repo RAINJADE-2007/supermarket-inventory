@@ -5,6 +5,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 #include <array>
+#include <vector>
 #include <string>
 
 enum class Lettering { Small, Body, Heading, PageTitle, Figure, CompactFigure, Icon, Count };
@@ -16,6 +17,8 @@ public:
     bool end();
     int textWidth(const std::wstring& value, Lettering type);
 
+    void basket(const RECT& rect,const std::vector<int>& items,float highlight,float rise,float amount);
+    void line(float x,float y,float u,float v,COLORREF color,float weight);
     void clear(COLORREF background);
     void box(const RECT& bounds, COLORREF fill, float radius = 0, float opacity = 1);
     void outline(const RECT& bounds, COLORREF stroke, float radius, float opacity = 1);
@@ -43,6 +46,8 @@ private:
     Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> whiteLight;
     ID2D1RenderTarget* target = nullptr;
 
+    std::array<Microsoft::WRL::ComPtr<ID2D1Bitmap>,39> icons;
+    ID2D1Bitmap* emoji(int icon);
     bool initialize();
     bool prepare(ID2D1RenderTarget* next, UINT dpi);
     void resetTarget();

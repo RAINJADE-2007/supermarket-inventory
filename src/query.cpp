@@ -7,7 +7,7 @@
 namespace {
 
 bool isValidList(const ProductList& list) {
-    return list.size >= 0 && list.size <= MAX_PRODUCTS;
+    return list.count() >= 0 && list.count() <= MAX_PRODUCTS;
 }
 
 bool isBlank(const std::string& value) {
@@ -24,9 +24,9 @@ Status queryByName(const ProductList& list, const std::string& keyword,
     if (!isValidList(list) || isBlank(keyword)) return Status::InvalidInput;
 
     std::vector<Product> matches;
-    for (int i = 0; i < list.size; ++i) {
-        if (list.data[i].name.find(keyword) != std::string::npos)
-            matches.push_back(list.data[i]);
+    for (int i = 0; i < list.count(); ++i) {
+        if (list.items()[i].name.find(keyword) != std::string::npos)
+            matches.push_back(list.items()[i]);
     }
     result.swap(matches);
     return Status::Ok;
@@ -36,11 +36,7 @@ Status queryByCategory(const ProductList& list, const std::string& category,
                        std::vector<Product>& result) {
     if (!isValidList(list) || isBlank(category)) return Status::InvalidInput;
 
-    std::vector<Product> matches;
-    for (int i = 0; i < list.size; ++i) {
-        if (list.data[i].category == category) matches.push_back(list.data[i]);
-    }
-    result.swap(matches);
+    result=list.category(category);
     return Status::Ok;
 }
 
@@ -49,7 +45,7 @@ Status sortProducts(const ProductList& list, SortKey key, bool ascending,
     if (!isValidList(list) || (key != SortKey::Price && key != SortKey::Stock))
         return Status::InvalidInput;
 
-    std::vector<Product> sorted(list.data, list.data + list.size);
+    std::vector<Product> sorted(list.items().begin(), list.items().end());
     std::sort(sorted.begin(), sorted.end(), [key, ascending](const Product& left,
                                                             const Product& right) {
         if (key == SortKey::Price && left.priceFen != right.priceFen)
@@ -66,10 +62,10 @@ Status calculateStatistics(const ProductList& list, Statistics& result) {
     if (!isValidList(list)) return Status::InvalidInput;
 
     Statistics totals;
-    totals.productKinds = list.size;
-    for (int i = 0; i < list.size; ++i) {
-        totals.totalStock += list.data[i].stock;
-        totals.totalValueFen += list.data[i].priceFen * list.data[i].stock;
+    totals.productKinds = list.count();
+    for (int i = 0; i < list.count(); ++i) {
+        totals.totalStock += list.items()[i].stock;
+        totals.totalValueFen += list.items()[i].priceFen * list.items()[i].stock;
     }
     result = totals;
     return Status::Ok;
@@ -80,8 +76,8 @@ Status calculateCategoryStatistics(const ProductList& list,
     if (!isValidList(list)) return Status::InvalidInput;
 
     std::map<std::string, Statistics> totalsByCategory;
-    for (int i = 0; i < list.size; ++i) {
-        const Product& product = list.data[i];
+    for (int i = 0; i < list.count(); ++i) {
+        const Product& product = list.items()[i];
         Statistics& totals = totalsByCategory[product.category];
         ++totals.productKinds;
         totals.totalStock += product.stock;

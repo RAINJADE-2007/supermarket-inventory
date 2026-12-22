@@ -19,11 +19,13 @@ Status stockIn(ProductList& list, const std::string& id, int quantity) {
     }
 
     // 防止溢出：不能直接做 stock + quantity > MAX_STOCK
-    if (list.data[index].stock > MAX_STOCK - quantity) {
+    if (list.items()[index].stock > MAX_STOCK - quantity) {
         return Status::CapacityExceeded;
     }
 
-    list.data[index].stock += quantity;
+    Product changed=list.items()[index];
+    changed.stock += quantity;
+    list.replace(index,changed);
     return Status::Ok;
 }
 
@@ -38,28 +40,22 @@ Status stockOut(ProductList& list, const std::string& id, int quantity) {
         return findStatus;
     }
 
-    if (list.data[index].stock < quantity) {
+    if (list.items()[index].stock < quantity) {
         return Status::InsufficientStock;
     }
 
-    list.data[index].stock -= quantity;
+    Product changed=list.items()[index];
+    changed.stock -= quantity;
+    list.replace(index,changed);
     return Status::Ok;
 }
 
 Status findLowStock(const ProductList& list, std::vector<Product>& result) {
-    if (list.size < 0 || list.size > MAX_PRODUCTS) {
+    if (list.count() < 0 || list.count() > MAX_PRODUCTS) {
         return Status::InvalidInput;
     }
 
-    std::vector<Product> temp;
-
-    for (int i = 0; i < list.size; i++) {
-        if (list.data[i].stock <= list.data[i].warningStock) {
-            temp.push_back(list.data[i]);
-        }
-    }
-
-    result = temp;
+    result=list.alerts();
     return Status::Ok;
 }
 
@@ -121,7 +117,7 @@ Status submitLossRequest(const ProductList& list, std::vector<LossRequest>& requ
     int productIndex = -1;
     const Status findStatus = findById(list, productId, productIndex);
     if (findStatus != Status::Ok) return findStatus;
-    if (list.data[productIndex].stock < quantity) return Status::InsufficientStock;
+    if (list.items()[productIndex].stock < quantity) return Status::InsufficientStock;
     if (!requests.empty() && requests.back().requestId == INT_MAX)
         return Status::CapacityExceeded;
 
@@ -147,7 +143,7 @@ Status approveLossRequest(ProductList& list, std::vector<LossRequest>& requests,
     if (status != Status::Ok) return status;
     int movementId = 0;
     if (!nextMovementId(movements, movementId)) return Status::CapacityExceeded;
-    const int before = list.data[productIndex].stock;
+    const int before = list.items()[productIndex].stock;
     status = stockOut(list, requests[index].productId, requests[index].quantity);
     if (status != Status::Ok) return status;
 
@@ -157,7 +153,7 @@ Status approveLossRequest(ProductList& list, std::vector<LossRequest>& requests,
     movement.kind = MovementKind::WriteOff;
     movement.quantity = requests[index].quantity;
     movement.quantityBefore = before;
-    movement.quantityAfter = list.data[productIndex].stock;
+    movement.quantityAfter = list.items()[productIndex].stock;
     movement.reason = requests[index].reason;
     movement.createdAt = currentTimestamp();
     movement.lossRequestId = requests[index].requestId;
@@ -191,7 +187,7 @@ Status recordStockMovement(ProductList& list, std::vector<StockMovement>& moveme
 
     int movementId = 0;
     if (!nextMovementId(movements, movementId)) return Status::CapacityExceeded;
-    const int before = list.data[productIndex].stock;
+    const int before = list.items()[productIndex].stock;
     const Status movementStatus = kind == MovementKind::StockIn
         ? stockIn(list, productId, quantity)
         : stockOut(list, productId, quantity);
@@ -203,7 +199,7 @@ Status recordStockMovement(ProductList& list, std::vector<StockMovement>& moveme
     movement.kind = kind;
     movement.quantity = quantity;
     movement.quantityBefore = before;
-    movement.quantityAfter = list.data[productIndex].stock;
+    movement.quantityAfter = list.items()[productIndex].stock;
     movement.reason = reason;
     movement.createdAt = currentTimestamp();
     movements.push_back(movement);

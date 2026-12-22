@@ -239,7 +239,7 @@ struct ReviewDialog {
             ListView_InsertItem(list, &item);
             const int found = productIndex(products, request.productId);
             setCell(list, row, 1, wide(request.productId));
-            setCell(list, row, 2, found >= 0 ? wide(products.data[found].name) : L"商品已不存在");
+            setCell(list, row, 2, found >= 0 ? wide(products.items()[found].name) : L"商品已不存在");
             setCell(list, row, 3, std::to_wstring(request.quantity));
             setCell(list, row, 4, wide(request.reason));
             setCell(list, row, 5, wide(request.submittedAt));
@@ -278,9 +278,9 @@ struct ReviewDialog {
                   L"，数量 " + std::to_wstring(request.quantity);
         const int found = productIndex(products, request.productId);
         if (allow && found >= 0) {
-            prompt += L"\n当前库存 " + std::to_wstring(products.data[found].stock);
-            if (products.data[found].stock >= request.quantity)
-                prompt += L"，审核后库存 " + std::to_wstring(products.data[found].stock - request.quantity);
+            prompt += L"\n当前库存 " + std::to_wstring(products.items()[found].stock);
+            if (products.items()[found].stock >= request.quantity)
+                prompt += L"，审核后库存 " + std::to_wstring(products.items()[found].stock - request.quantity);
         }
         if (MessageBoxW(window, prompt.c_str(), L"确认报损审核",
             MB_YESNO | MB_DEFBUTTON2 | (allow ? MB_ICONWARNING : MB_ICONQUESTION)) != IDYES) return;
@@ -367,7 +367,7 @@ struct HistoryDialog {
         addColumn(list, 2, L"商品编号", MulDiv(90, dpi, 96));
         addColumn(list, 3, L"商品名称", MulDiv(126, dpi, 96));
         addColumn(list, 4, L"类型", MulDiv(82, dpi, 96));
-        addColumn(list, 5, L"数量", MulDiv(62, dpi, 96), LVCFMT_RIGHT);
+        addColumn(list, 5, L"变化", MulDiv(62, dpi, 96), LVCFMT_RIGHT);
         addColumn(list, 6, L"变动前", MulDiv(62, dpi, 96), LVCFMT_RIGHT);
         addColumn(list, 7, L"变动后", MulDiv(62, dpi, 96), LVCFMT_RIGHT);
         addColumn(list, 8, L"报损申请", MulDiv(76, dpi, 96), LVCFMT_RIGHT);
@@ -402,9 +402,9 @@ struct HistoryDialog {
             const int found = productIndex(products, movement->productId);
             setCell(list, row, 1, wide(movement->createdAt));
             setCell(list, row, 2, wide(movement->productId));
-            setCell(list, row, 3, found >= 0 ? wide(products.data[found].name) : L"商品已不存在");
-            setCell(list, row, 4, movementLabel(movement->kind));
-            setCell(list, row, 5, std::to_wstring(movement->quantity));
+            setCell(list, row, 3, found >= 0 ? wide(products.items()[found].name) : L"商品已不存在");
+            setCell(list, row, 4, movement->reason=="库存盘点"? L"盘点":movementLabel(movement->kind));
+            setCell(list, row, 5, (movement->quantityAfter>movement->quantityBefore?L"+":L"")+std::to_wstring(movement->quantityAfter-movement->quantityBefore));
             setCell(list, row, 6, std::to_wstring(movement->quantityBefore));
             setCell(list, row, 7, std::to_wstring(movement->quantityAfter));
             setCell(list, row, 8, movement->lossRequestId == 0

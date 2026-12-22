@@ -1,0 +1,5 @@
+All emojis designed by OpenMoji – the open-source emoji and icon project.
+Copyright OpenMoji contributors. Color 72x72 PNGs, unmodified.
+https://openmoji.org/ · https://github.com/hfg-gmuend/openmoji/tree/master/color/72x72
+License CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
+See LICENSE.txt. The basket artwork combining these icons is also offered under CC BY-SA 4.0.
