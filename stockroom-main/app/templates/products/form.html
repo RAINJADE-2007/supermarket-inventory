@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}{{ 'Edit ' ~ product.sku if product else 'Add product' }}{% endblock %}
+
+{% block content %}
+{% set restricted = form.cost_price is none %}
+<nav class="crumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('products.index') }}">Products</a><i class="bi bi-chevron-right"></i>
+  {% if product %}
+  <a href="{{ url_for('products.detail', product_id=product.id) }}">{{ product.sku }}</a><i class="bi bi-chevron-right"></i><span>Edit</span>
+  {% else %}<span>New</span>{% endif %}
+</nav>
+
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ 'Edit ' ~ product.name if product else 'Add a product' }}</h1>
+    <p class="page-subtitle">
+      {% if restricted %}Staff accounts can update where a product is kept and its notes. Ask a manager to change anything else.
+      {% elif product %}Quantity isn't edited here. It only changes through stock movements, so every unit stays accounted for.
+      {% else %}New products start at zero. Record a stock-in afterwards to set the opening quantity.{% endif %}
+    </p>
+  </div>
+</div>
+
+<form method="post" novalidate>
+  {{ form.hidden_tag() }}
+  <div class="row g-3">
+    <div class="col-xl-8">
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">Product details</h2></div>
+        <div class="card-body">
+          {% if restricted %}
+          <dl class="facts facts-wide mb-3">
+            <dt>SKU</dt><dd><span class="sku">{{ product.sku }}</span></dd>
+            <dt>Name</dt><dd>{{ product.name }}</dd>
+            <dt>Category</dt><dd>{{ product.category.name }}</dd>
+            <dt>Supplier</dt><dd>{{ product.supplier.name if product.supplier else '-' }}</dd>
+          </dl>
+          {% else %}
+          <div class="row">
+            <div class="col-md-4">{{ field(form.sku, help="Format ABC-DE-1234", placeholder="ACC-KB-0012", autocapitalize="characters") }}</div>
+            <div class="col-md-8">{{ field(form.name, placeholder="e.g. Logitech K120 Wired USB Keyboard") }}</div>
+            <div class="col-md-6">{{ field(form.category_id) }}</div>
+            <div class="col-md-6">{{ field(form.supplier_id) }}</div>
+          </div>
+          {% endif %}
+          {{ field(form.description, rows=3, placeholder="Compatibility, pack size, anything the counter staff should know", wrapper="mb-0") }}
+        </div>
+      </div>
+    </div>
+
+    <div class="col-xl-4">
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">Pricing &amp; stock</h2></div>
+        <div class="card-body">
+          {% if restricted %}
+          <dl class="facts mb-3">
+            <dt>Cost price</dt><dd class="num">{{ product.cost_price|inr }}</dd>
+            <dt>Selling price</dt><dd class="num">{{ product.selling_price|inr }}</dd>
+            <dt>Reorder level</dt><dd class="num">{{ product.reorder_level }} {{ product.unit }}</dd>
+          </dl>
+          {% else %}
+          <div class="row">
+            <div class="col-6">{{ field(form.cost_price, prepend="₹", inputmode="decimal") }}</div>
+            <div class="col-6">{{ field(form.selling_price, prepend="₹", inputmode="decimal") }}</div>
+            <div class="col-6">{{ field(form.reorder_level, help="Alert at or below this", inputmode="numeric") }}</div>
+            <div class="col-6">{{ field(form.unit) }}</div>
+          </div>
+          {% endif %}
+          {{ field(form.location, help="Rack and bin, e.g. R2-B04", placeholder="R1-B01", wrapper=('mb-3' if product else 'mb-0')) }}
+
+          {% if product %}
+          <div class="readonly-qty">
+            <div>
+              <div class="small text-muted">On hand</div>
+              <div class="fw-semibold">{{ product.quantity|num }} {{ product.unit }}</div>
+            </div>
+            <a class="btn btn-sm btn-light" href="{{ url_for('stock.new_movement', product=product.id) }}">Record movement</a>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="form-actions">
+    <a class="btn btn-light" href="{{ url_for('products.detail', product_id=product.id) if product else url_for('products.index') }}">Cancel</a>
+    <button type="submit" class="btn btn-primary">{{ 'Save changes' if product else 'Create product' }}</button>
+  </div>
+</form>
+{% endblock %}

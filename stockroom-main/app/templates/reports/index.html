@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+
+{% block content %}
+<div class="print-only print-header">
+  <strong>{{ app_name }}</strong> &middot; Inventory valuation &middot; generated {{ generated_at|dt }} by {{ current_user.full_name }}
+</div>
+
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Inventory valuation</h1>
+    <p class="page-subtitle">Active products only, as of {{ generated_at|dt }} IST.</p>
+  </div>
+  <div class="page-actions no-print">
+    <button type="button" class="btn btn-light" data-print><i class="bi bi-printer"></i> Print</button>
+    <a class="btn btn-light" href="{{ url_for('stock.export_movements') }}"><i class="bi bi-download"></i> Movements CSV</a>
+    <a class="btn btn-primary" href="{{ url_for('reports.export_products') }}"><i class="bi bi-download"></i> Products CSV</a>
+  </div>
+</div>
+
+<div class="summary-grid mb-3">
+  <div class="summary-card">
+    <div class="summary-label">Value at cost</div>
+    <div class="summary-value">{{ totals.cost|inr }}</div>
+    <div class="summary-note">What the stock on hand cost us</div>
+  </div>
+  <div class="summary-card">
+    <div class="summary-label">Value at selling price</div>
+    <div class="summary-value">{{ totals.retail|inr }}</div>
+    <div class="summary-note">If every unit sells at list price</div>
+  </div>
+  <div class="summary-card">
+    <div class="summary-label">Potential margin</div>
+    <div class="summary-value">{{ totals.margin|inr }}</div>
+    <div class="summary-note">{{ '%.1f'|format(totals.margin_pct) if totals.margin_pct is not none else '0.0' }}% of retail value</div>
+  </div>
+  <div class="summary-card">
+    <div class="summary-label">Stock health</div>
+    <div class="health-row">
+      {% for key in ('in', 'low', 'out') %}
+      <span><span class="status-dot status-{{ key }}"></span>{{ status_counts[key] }} {{ status_labels[key]|lower }}</span>
+      {% endfor %}
+    </div>
+    <div class="summary-note">{{ totals.skus }} SKUs, {{ totals.units|num }} units on hand</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">By category</h2>
+      <p class="card-subtitle">Sorted by value at cost</p>
+    </div>
+  </div>
+  <div class="table-responsive">
+    {# On screens below 768px each category restacks into one block: the name, then the figures
+       captioned through data-label. 768-1279 drop the share meter, and 768-1099 Potential margin
+       too, so no column scrolls. Print keeps the stock sheet. The ARIA roles keep the table semantics. #}
+    <table class="table data-table report-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">Category</th>
+          <th class="text-end" role="columnheader">SKUs</th>
+          <th class="text-end" role="columnheader">Units</th>
+          <th class="text-end" role="columnheader">Value at cost</th>
+          <th class="d-none d-md-table-cell col-share" role="columnheader">Share of cost value</th>
+          <th class="text-end" role="columnheader">Value at selling price</th>
+          <th class="text-end col-margin" role="columnheader">Potential margin</th>
+          <th class="text-end" role="columnheader">Margin&nbsp;%</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for r in rows %}
+        {% set share = (r.cost / totals.cost * 100) if totals.cost else 0 %}
+        <tr role="row">
+          <td class="fw-semibold" role="cell">{{ r.category }}</td>
+          <td class="text-end num" role="cell" data-label="SKUs">{{ r.skus }}</td>
+          <td class="text-end num" role="cell" data-label="Units">{{ r.units|num }}</td>
+          <td class="text-end num" role="cell" data-label="Value at cost">{{ r.cost|inr }}<div class="cell-sub fold-share"><span class="fold-label">share</span> {{ '%.1f'|format(share) }}%</div></td>
+          <td class="d-none d-md-table-cell col-share" role="cell">
+            <div class="share"><div class="meter meter-share"><span data-width="{{ share|round(1) }}"></span></div><span class="share-label">{{ '%.1f'|format(share) }}%</span></div>
+          </td>
+          <td class="text-end num" role="cell" data-label="Value at selling price">{{ r.retail|inr }}<div class="cell-sub fold-margin"><span class="fold-label">margin</span> {{ r.margin|inr }}</div></td>
+          <td class="text-end num col-margin" role="cell" data-label="Potential margin">{{ r.margin|inr }}</td>
+          <td class="text-end num" role="cell" data-label="Margin %">{{ '%.1f'|format(r.margin_pct) if r.margin_pct is not none else '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot role="rowgroup">
+        <tr role="row">
+          <th role="rowheader">Total</th>
+          <th class="text-end num" role="cell" data-label="SKUs">{{ totals.skus }}</th>
+          <th class="text-end num" role="cell" data-label="Units">{{ totals.units|num }}</th>
+          <th class="text-end num" role="cell" data-label="Value at cost">{{ totals.cost|inr }}</th>
+          <th class="d-none d-md-table-cell col-share" role="cell"></th>
+          <th class="text-end num" role="cell" data-label="Value at selling price">{{ totals.retail|inr }}<div class="cell-sub fold-margin"><span class="fold-label">margin</span> {{ totals.margin|inr }}</div></th>
+          <th class="text-end num col-margin" role="cell" data-label="Potential margin">{{ totals.margin|inr }}</th>
+          <th class="text-end num" role="cell" data-label="Margin %">{{ '%.1f'|format(totals.margin_pct) if totals.margin_pct is not none else '-' }}</th>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+{% endblock %}

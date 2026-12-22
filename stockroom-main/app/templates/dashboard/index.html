@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% from "_macros.html" import qty_change %}
+{% block title %}Dashboard{% endblock %}
+{% block page_id %}dashboard{% endblock %}
+
+{% block content %}
+{% set k = data.kpis %}
+{% set kind_icons = {'in': 'box-arrow-in-down', 'out': 'box-arrow-up', 'return': 'arrow-counterclockwise', 'adjust': 'sliders'} %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Dashboard</h1>
+    <p class="page-subtitle">On shift: {{ current_user.full_name }}. Figures on this page refresh every 10 seconds.</p>
+  </div>
+  <div class="page-actions">
+    <span class="live-pill" id="live-status" title="Figures refresh automatically every 10 seconds">
+      <span class="live-dot"></span><span id="live-text">Live</span>
+    </span>
+  </div>
+</div>
+
+<div id="dashboard" data-url="{{ url_for('api.dashboard') }}">
+  {# Bin labels. DOM order = visual order = tab order at every width:
+     A-01 stock value (wide), A-02 SKUs, A-03 low, A-04 out, A-05 movements today.
+     Each barcode encodes the bin ID printed beside it, as on a real bin label. #}
+  <div class="kpi-grid">
+    {% set value_text = k.stock_value|inr(0) %}
+    <div class="kpi-card kpi-wide">
+      <div class="kpi-label">Stock value at cost</div>
+      <div class="kpi-value{% if value_text|length > 10 %} is-long{% endif %}" data-kpi="stock_value" data-format="inr">{{ value_text }}</div>
+      <div class="kpi-code" aria-hidden="true"><span class="barcode">{{ 'A-01'|code128 }}</span><span class="kpi-code-text">A-01</span></div>
+      {% if current_user.has_role(Role.MANAGER) %}
+      <a class="kpi-link" href="{{ url_for('reports.index') }}"><span>Valuation report</span></a>
+      {% else %}
+      <span class="kpi-note"><span>Across all active products</span></span>
+      {% endif %}
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Active SKUs</div>
+      <div class="kpi-value" data-kpi="total_skus" data-format="number">{{ k.total_skus|num }}</div>
+      <div class="kpi-code" aria-hidden="true"><span class="barcode">{{ 'A-02'|code128 }}</span><span class="kpi-code-text">A-02</span></div>
+      <a class="kpi-link" href="{{ url_for('products.index') }}"><span>View products</span></a>
+    </div>
+    <div class="kpi-card kpi-low{% if not k.low_stock %} is-zero{% endif %}">
+      <div class="kpi-label">Low stock</div>
+      <div class="kpi-value" data-kpi="low_stock" data-format="number">{{ k.low_stock|num }}</div>
+      <div class="kpi-code" aria-hidden="true"><span class="barcode">{{ 'A-03'|code128 }}</span><span class="kpi-code-text">A-03</span></div>
+      <a class="kpi-link" href="{{ url_for('products.index', status='low') }}"><span>Due for reorder</span></a>
+    </div>
+    <div class="kpi-card kpi-out{% if not k.out_of_stock %} is-zero{% endif %}">
+      <div class="kpi-label">Out of stock</div>
+      <div class="kpi-value" data-kpi="out_of_stock" data-format="number">{{ k.out_of_stock|num }}</div>
+      <div class="kpi-code" aria-hidden="true"><span class="barcode">{{ 'A-04'|code128 }}</span><span class="kpi-code-text">A-04</span></div>
+      <a class="kpi-link" href="{{ url_for('products.index', status='out') }}"><span>Restock now</span></a>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Movements today</div>
+      <div class="kpi-value" data-kpi="movements_today" data-format="number">{{ k.movements_today|num }}</div>
+      <div class="kpi-code" aria-hidden="true"><span class="barcode">{{ 'A-05'|code128 }}</span><span class="kpi-code-text">A-05</span></div>
+      <a class="kpi-link" href="{{ url_for('stock.movements') }}"><span>Transaction log</span></a>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-xl-8">
+      <div class="card h-100">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Stock in vs stock out</h2>
+            <p class="card-subtitle">Units received (including returns) and issued per day, last 30 days</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="chart-box chart-box-lg"><canvas id="flow-chart" aria-label="Daily units received and issued over the last 30 days" role="img"></canvas></div>
+        </div>
+      </div>
+    </div>
+    <div class="col-xl-4">
+      <div class="card h-100">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Stock value by category</h2>
+            <p class="card-subtitle">Quantity on hand &times; cost price</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="chart-box chart-box-lg"><canvas id="category-chart" aria-label="Stock value by category" role="img"></canvas></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-xl-4 col-lg-6">
+      <div class="card h-100">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Fastest moving</h2>
+            <p class="card-subtitle">Units issued in the last 30 days</p>
+          </div>
+        </div>
+        {# A printed pick list: full names, the SKU label and units, ranked 01-05 #}
+        <ol class="movers-list" id="movers-list" data-search-url="{{ url_for('products.index') }}">
+          {% set mv = data.top_movers %}
+          {% set top = ((mv['values']|max) if mv['values'] else 0) or 1 %}
+          {% for label in mv.labels %}
+          <li class="mover-item">
+            <span class="mover-rank">{{ '%02d'|format(loop.index) }}</span>
+            <div class="mover-body">
+              <div class="mover-head">
+                <a class="mover-name" href="{{ url_for('products.index', q=mv.skus[loop.index0]) }}">{{ label }}</a>
+                <span class="mover-qty"><strong>{{ mv['values'][loop.index0]|num }}</strong> units</span>
+              </div>
+              <div class="mover-sub">
+                <span class="sku sku-sm">{{ mv.skus[loop.index0] }}</span>
+                <div class="meter meter-move"><span data-width="{{ (mv['values'][loop.index0] / top * 100)|round(1) }}"></span></div>
+              </div>
+            </div>
+          </li>
+          {% else %}
+          <li class="activity-empty">Nothing issued in the last 30 days.</li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+
+    <div class="col-xl-4 col-lg-6">
+      <div class="card h-100">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Recent activity</h2>
+            <p class="card-subtitle">Latest stock movements</p>
+          </div>
+          <a class="card-link" href="{{ url_for('stock.movements') }}">View all</a>
+        </div>
+        <ul class="activity-list" id="recent-list">
+          {% for m in data.recent %}
+          <li class="activity-item">
+            <span class="activity-icon kind-{{ m.kind }}"><i class="bi bi-{{ kind_icons.get(m.kind, 'dot') }}"></i><span class="visually-hidden">{{ m.kind_label }}</span></span>
+            <div class="activity-body">
+              <a href="{{ m.product_url }}" class="activity-product">{{ m.product }}</a>
+              <div class="activity-meta">{{ m.user }} &middot; <span data-time="{{ m.at }}">{{ m.ago }}</span></div>
+            </div>
+            {{ qty_change(m.change) }}
+          </li>
+          {% else %}
+          <li class="activity-empty">No stock movements yet.</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+
+    <div class="col-xl-4">
+      <div class="card h-100">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Needs reordering</h2>
+            <p class="card-subtitle"><span id="alert-total">{{ data.alerts.count }}</span> at or below reorder level</p>
+          </div>
+          <a class="card-link" href="{{ url_for('stock.alerts') }}">All alerts</a>
+        </div>
+        <ul class="reorder-list" id="reorder-list">
+          {% for a in data.alerts['items'] %}
+          <li class="reorder-item">
+            <div class="reorder-head">
+              <a href="{{ a.url }}" class="reorder-name">{{ a.name }}</a>
+              <span class="reorder-qty"><strong>{{ a.quantity }}</strong> / {{ a.reorder_level }} {{ a.unit }}</span>
+            </div>
+            <div class="meter meter-{{ a.status }}"><span data-width="{{ [100, (a.quantity / a.reorder_level * 100) if a.reorder_level else 0]|min|round(1) }}"></span></div>
+          </li>
+          {% else %}
+          <li class="activity-empty"><i class="bi bi-check2-circle"></i> Everything is above its reorder level.</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="application/json" id="dashboard-data">{{ data|tojson }}</script>
+{% endblock %}
+
+{% block chart_lib %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"
+        integrity="sha384-NrKB+u6Ts6AtkIhwPixiKTzgSKNblyhlk0Sohlgar9UHUBzai/sgnNNWWd291xqt" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}{{ 'Edit ' ~ user.username if user else 'Add user' }}{% endblock %}
+
+{% block content %}
+<nav class="crumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('users.users') }}">Users</a><i class="bi bi-chevron-right"></i>
+  <span>{{ user.username if user else 'New' }}</span>
+</nav>
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ 'Edit ' ~ user.full_name if user else 'Add a user' }}</h1>
+    <p class="page-subtitle">
+      {% if user %}Username <strong>@{{ user.username }}</strong> can't be changed. Use the key button on the Users page to reset the password.
+      {% else %}They'll sign in with this temporary password and be asked to choose their own straight away.{% endif %}
+    </p>
+  </div>
+</div>
+
+<div class="row">
+  <div class="col-lg-9 col-xl-7">
+    <form method="post" class="card" novalidate>
+      {{ form.hidden_tag() }}
+      <div class="card-body">
+        <div class="row">
+          {% if not user %}
+          <div class="col-md-6">{{ field(form.username, placeholder="e.g. priya", autocapitalize="none", spellcheck="false", help="Lowercase letters, numbers, dots or underscores") }}</div>
+          {% endif %}
+          <div class="col-md-6">{{ field(form.full_name, placeholder="e.g. Priya Sharma") }}</div>
+          <div class="col-md-6">{{ field(form.email, placeholder="Optional") }}</div>
+          <div class="col-md-6">{{ field(form.role, help=("Stepping down from admin takes effect immediately." if user is not none and user.id == current_user.id else None)) }}</div>
+          {% if not user %}
+          <div class="col-md-6">{{ field(form.password, help=hint, autocomplete="new-password") }}</div>
+          {% endif %}
+        </div>
+      </div>
+      <div class="card-footer form-footer justify-content-end">
+        <a class="btn btn-light" href="{{ url_for('users.users') }}">Cancel</a>
+        <button type="submit" class="btn btn-primary">{{ 'Save changes' if user else 'Create user' }}</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

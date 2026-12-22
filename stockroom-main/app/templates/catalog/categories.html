@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_macros.html" import empty_state %}
+{% block title %}Categories{% endblock %}
+
+{% block content %}
+{% set is_manager = current_user.has_role(Role.MANAGER) %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Categories</h1>
+    <p class="page-subtitle">{{ categories|length }} categories. A category can only be deleted once no product uses it.</p>
+  </div>
+  {% if is_manager %}
+  <div class="page-actions">
+    <a class="btn btn-primary" href="{{ url_for('catalog.edit_category') }}"><i class="bi bi-plus-lg"></i> Add category</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  {% if categories %}
+  <div class="table-responsive">
+    {# Below 576px each row restacks (stack-table); the ARIA roles keep the table semantics #}
+    <table class="table data-table stack-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">Name</th>
+          <th class="d-none d-md-table-cell" role="columnheader">Description</th>
+          <th class="text-end" role="columnheader">Products</th>
+          {% if is_manager %}<th class="text-end" role="columnheader">Actions</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for c in categories %}
+        <tr role="row">
+          <td class="fw-semibold" role="cell">{{ c.name }}</td>
+          <td class="d-none d-md-table-cell text-muted" role="cell">{{ c.description or '-' }}</td>
+          <td class="text-end num" role="cell" data-label="Products">
+            <a href="{{ url_for('products.index', category=c.id) }}">{{ counts.get(c.id, 0) }}</a>
+          </td>
+          {% if is_manager %}
+          <td class="text-end text-nowrap" role="cell">
+            <a class="btn btn-sm btn-light" href="{{ url_for('catalog.edit_category', category_id=c.id) }}" aria-label="Edit {{ c.name }}"><i class="bi bi-pencil"></i></a>
+            <form class="d-inline" method="post" action="{{ url_for('catalog.delete_category', category_id=c.id) }}"
+                  data-confirm="Delete the category '{{ c.name }}'? This can't be undone." data-confirm-label="Delete">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-sm btn-light text-danger" aria-label="Delete {{ c.name }}"><i class="bi bi-trash3"></i></button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ empty_state('tags', 'No categories yet', 'Add a category before creating products.') }}
+  {% endif %}
+</div>
+{% endblock %}

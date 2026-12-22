@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% from "_macros.html" import sort_header, sort_link, stock_badge, pagination, empty_state %}
+{% block title %}Products{% endblock %}
+
+{% block content %}
+{% set is_manager = current_user.has_role(Role.MANAGER) %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Products</h1>
+    <p class="page-subtitle">
+      {% if filters.status == 'archived' %}Archived products are hidden from stock screens and alerts.
+      {% else %}{{ page.total|num }} product{{ 's' if page.total != 1 }} match{{ 'es' if page.total == 1 }} the current filters.{% endif %}
+    </p>
+  </div>
+  {% if is_manager %}
+  <div class="page-actions">
+    <a class="btn btn-light" href="{{ url_for('reports.export_products') }}"><i class="bi bi-download"></i> Export CSV</a>
+    <a class="btn btn-primary" href="{{ url_for('products.create') }}"><i class="bi bi-plus-lg"></i> Add product</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="segmented mb-3" role="tablist" aria-label="Stock status">
+  {% set tabs = [('', 'All'), ('in', 'In stock'), ('low', 'Low stock'), ('out', 'Out of stock')] %}
+  {% if is_manager %}{% set tabs = tabs + [('archived', 'Archived')] %}{% endif %}
+  {% for key, label in tabs %}
+  <a href="{{ url_with(status=key, page=None) }}" class="segmented-item{% if filters.status == key %} active{% endif %}">
+    {% if key in ('low', 'out') %}<span class="status-dot status-{{ key }}"></span>{% endif %}{{ label }}
+  </a>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <form class="filter-bar" method="get" action="{{ url_for('products.index') }}">
+    <input type="hidden" name="status" value="{{ filters.status }}">
+    <input type="hidden" name="sort" value="{{ sort }}">
+    <input type="hidden" name="dir" value="{{ direction }}">
+    <div class="filter-search">
+      <i class="bi bi-search"></i>
+      <input type="search" name="q" class="form-control" placeholder="Name or SKU" value="{{ filters.q }}" aria-label="Search by name or SKU">
+    </div>
+    <select name="category" class="form-select" aria-label="Category">
+      <option value="">All categories</option>
+      {% for c in categories %}<option value="{{ c.id }}"{% if filters.category == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+    <select name="supplier" class="form-select" aria-label="Supplier">
+      <option value="">All suppliers</option>
+      {% for s in suppliers %}<option value="{{ s.id }}"{% if filters.supplier == s.id %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-secondary">Apply</button>
+    {% if filters.q or filters.category or filters.supplier %}
+    <a class="btn btn-link text-muted" href="{{ url_for('products.index', status=filters.status or None) }}">Clear</a>
+    {% endif %}
+  </form>
+
+  {% if page.items %}
+  <div class="table-responsive">
+    {# Explicit ARIA table roles: below 576px the rows restack into ledger lines with CSS display changes #}
+    <table class="table data-table products-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          {% call sort_header('SKU', 'sku', sort, direction, 'd-none d-md-table-cell', role='columnheader') %}<span class="th-fold fold-location">Location</span>{% endcall %}
+          {{ sort_header('Product', 'name', sort, direction, role='columnheader') }}
+          {{ sort_header('Category', 'category', sort, direction, 'd-none d-xxl-table-cell', role='columnheader') }}
+          {{ sort_header('On hand', 'qty', sort, direction, 'text-end', role='columnheader') }}
+          <th role="columnheader">Status</th>
+          {% call sort_header('Price', 'price', sort, direction, 'text-end d-none d-md-table-cell', role='columnheader') %}<span class="th-fold d-xl-none">{{ sort_link('Stock value', 'value', sort, direction) }}</span>{% endcall %}
+          {{ sort_header('Stock value', 'value', sort, direction, 'text-end d-none d-xl-table-cell', role='columnheader') }}
+          <th class="d-none d-lg-table-cell col-location" role="columnheader">Location</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for p in page.items %}
+        <tr class="row-link" data-href="{{ url_for('products.detail', product_id=p.id) }}" role="row">
+          <td class="d-none d-md-table-cell" role="cell"><span class="sku">{{ p.sku }}</span><div class="cell-sub fold-location"><span class="location">{{ p.location or '-' }}</span></div></td>
+          <td class="cell-product" role="cell">
+            <a href="{{ url_for('products.detail', product_id=p.id) }}" class="product-link">{{ p.name }}</a>
+            <div class="cell-sub"><span class="sku sku-sm d-md-none">{{ p.sku }}</span> {{ p.supplier.name if p.supplier else 'No preferred supplier' }}<span class="d-xxl-none"> &middot; {{ p.category.name }}</span></div>
+          </td>
+          <td class="d-none d-xxl-table-cell text-muted" role="cell">{{ p.category.name }}</td>
+          <td class="text-end num" role="cell"><strong>{{ p.quantity|num }}</strong> <span class="unit">{{ p.unit }}</span></td>
+          <td role="cell">{{ stock_badge(p.stock_status) }}</td>
+          <td class="text-end num d-none d-md-table-cell" role="cell">{{ p.selling_price|inr }}<div class="cell-sub d-xl-none">{{ p.stock_value|inr }}</div></td>
+          <td class="text-end num d-none d-xl-table-cell" role="cell">{{ p.stock_value|inr }}</td>
+          <td class="d-none d-lg-table-cell col-location" role="cell"><span class="location">{{ p.location or '-' }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(page, 'products') }}
+  {% else %}
+  {{ empty_state('search', 'No products found', 'Try a different search term or clear the filters.', url_for('products.index'), 'Show all products') }}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,120 @@
+{% macro nav_link(endpoint, icon, label, prefix=None, also=(), badge=None, badge_id=None) -%}
+{% set current = request.endpoint or '' %}
+{% set active = current == endpoint or current in also or (prefix and current.startswith(prefix)) %}
+<a class="nav-item{% if active %} active{% endif %}" href="{{ url_for(endpoint) }}"{% if active %} aria-current="page"{% endif %}>
+  <i class="bi bi-{{ icon }}"></i><span>{{ label }}</span>
+  {%- if badge is not none %}
+  <span class="nav-badge{% if not badge %} d-none{% endif %}"{% if badge_id %} id="{{ badge_id }}"{% endif %}>{{ badge }}</span>
+  {%- endif %}
+</a>
+{%- endmacro %}
+
+
+{% macro avatar(user, size='') -%}
+<span class="avatar avatar-{{ user.role }}{% if size %} avatar-{{ size }}{% endif %}" aria-hidden="true">{{ user.initials }}</span>
+{%- endmacro %}
+
+
+{% macro stock_badge(status) -%}
+{% if status == 'out' -%}
+<span class="status-pill status-out"><i class="bi bi-x-circle-fill"></i>Out of stock</span>
+{%- elif status == 'low' -%}
+<span class="status-pill status-low"><i class="bi bi-exclamation-circle-fill"></i>Low stock</span>
+{%- else -%}
+<span class="status-pill status-in"><i class="bi bi-check-circle-fill"></i>In stock</span>
+{%- endif %}
+{%- endmacro %}
+
+
+{% macro kind_badge(kind, label) -%}
+{% set icons = {'in': 'box-arrow-in-down', 'out': 'box-arrow-up', 'adjust': 'sliders', 'return': 'arrow-counterclockwise'} %}
+<span class="kind-pill kind-{{ kind }}"><i class="bi bi-{{ icons.get(kind, 'dot') }}"></i>{{ label }}</span>
+{%- endmacro %}
+
+
+{% macro qty_change(value) -%}
+<span class="qty-change {{ 'up' if value > 0 else 'down' }}">{{ value|signed }}</span>
+{%- endmacro %}
+
+
+{% macro sort_link(label, key, sort, direction) -%}
+{% set active = sort == key %}
+{% set next_dir = 'desc' if active and direction == 'asc' else 'asc' %}
+<a class="sort-link{% if active %} active{% endif %}" href="{{ url_with(sort=key, dir=next_dir, page=None) }}">
+    {{- label -}}
+    <i class="bi {% if active %}{{ 'bi-arrow-up' if direction == 'asc' else 'bi-arrow-down' }}{% else %}bi-arrow-down-up{% endif %}"></i>
+  </a>
+{%- endmacro %}
+
+
+{# Called with {% call %}, the body becomes a second header line (.th-fold): the name of a column
+   that is folded into this one's cells at narrower widths. #}
+{% macro sort_header(label, key, sort, direction, cls='', role=None) -%}
+{% set active = sort == key %}
+<th class="{{ cls }}"{% if role %} role="{{ role }}"{% endif %}{% if active %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}>
+  {{ sort_link(label, key, sort, direction) }}
+  {%- if caller is defined %}{{ caller() }}{% endif %}
+</th>
+{%- endmacro %}
+
+
+{% macro pagination(page, label='items') -%}
+{% if page.total %}
+<div class="table-footer">
+  <div class="text-muted small">Showing {{ page.first }}&ndash;{{ page.last }} of {{ page.total|num }} {{ label }}</div>
+  {% if page.pages > 1 %}
+  <nav aria-label="Pagination">
+    <ul class="pagination pagination-sm mb-0">
+      <li class="page-item{% if not page.has_prev %} disabled{% endif %}">
+        <a class="page-link" href="{{ url_with(page=page.prev_num) if page.has_prev else '#' }}" aria-label="Previous page"><i class="bi bi-chevron-left"></i></a>
+      </li>
+      {% for n in page.iter_pages(left_edge=1, left_current=1, right_current=2, right_edge=1) %}
+        {% if n %}
+        <li class="page-item{% if n == page.page %} active{% endif %}"><a class="page-link" href="{{ url_with(page=n) }}">{{ n }}</a></li>
+        {% else %}
+        <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
+        {% endif %}
+      {% endfor %}
+      <li class="page-item{% if not page.has_next %} disabled{% endif %}">
+        <a class="page-link" href="{{ url_with(page=page.next_num) if page.has_next else '#' }}" aria-label="Next page"><i class="bi bi-chevron-right"></i></a>
+      </li>
+    </ul>
+  </nav>
+  {% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+
+{% macro empty_state(icon, title, text, action_url=None, action_label=None) -%}
+<div class="empty-state">
+  <div class="empty-icon"><i class="bi bi-{{ icon }}"></i></div>
+  <h3>{{ title }}</h3>
+  <p>{{ text }}</p>
+  {% if action_url %}<a class="btn btn-outline-secondary btn-sm" href="{{ action_url }}">{{ action_label }}</a>{% endif %}
+</div>
+{%- endmacro %}
+
+
+{% macro field(f, help=None, prepend=None, wrapper='mb-3') -%}
+<div class="{{ wrapper }}">
+  {{ f.label(class="form-label") }}
+  {% set base = 'form-select' if f.type == 'SelectField' else 'form-control' %}
+  {% if prepend %}<div class="input-group{% if f.errors %} has-validation{% endif %}"><span class="input-group-text">{{ prepend }}</span>{% endif %}
+  {{ f(class=base ~ (' is-invalid' if f.errors else ''), **kwargs) }}
+  {% for error in f.errors %}<div class="invalid-feedback">{{ error }}</div>{% endfor %}
+  {% if prepend %}</div>{% endif %}
+  {% if help %}<div class="form-text">{{ help }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+
+{% macro page_header(title, subtitle=None) -%}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ title }}</h1>
+    {% if subtitle %}<p class="page-subtitle">{{ subtitle }}</p>{% endif %}
+  </div>
+  {% if caller %}<div class="page-actions">{{ caller() }}</div>{% endif %}
+</div>
+{%- endmacro %}

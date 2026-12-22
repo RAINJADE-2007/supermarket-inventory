@@ -1,0 +1,234 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stock_badge, kind_badge, qty_change, empty_state %}
+{% block title %}{{ product.sku }}{% endblock %}
+{% block page_id %}product{% endblock %}
+
+{% block content %}
+{% set is_manager = current_user.has_role(Role.MANAGER) %}
+<nav class="crumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('products.index') }}">Products</a><i class="bi bi-chevron-right"></i>
+  <a href="{{ url_for('products.index', category=product.category_id) }}">{{ product.category.name }}</a><i class="bi bi-chevron-right"></i>
+  <span>{{ product.sku }}</span>
+</nav>
+
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{{ product.name }}</h1>
+    <p class="page-subtitle d-flex flex-wrap align-items-center gap-2">
+      <span class="sku">{{ product.sku }}</span>
+      <span id="product-status">{{ stock_badge(product.stock_status) }}</span>
+      {% if product.location %}<span class="location"><i class="bi bi-geo-alt"></i> {{ product.location }}</span>{% endif %}
+    </p>
+  </div>
+  <div class="page-actions">
+    {% if product.is_active %}
+    <button type="button" class="btn btn-light" data-bs-toggle="modal" data-bs-target="#quick-move" data-kind="in">
+      <i class="bi bi-box-arrow-in-down"></i> Stock in
+    </button>
+    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#quick-move" data-kind="out">
+      <i class="bi bi-box-arrow-up"></i> Stock out
+    </button>
+    {% endif %}
+    <div class="dropdown">
+      <button class="btn btn-light btn-icon-only" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="More actions">
+        <i class="bi bi-three-dots"></i>
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        <li><a class="dropdown-item" href="{{ url_for('products.edit', product_id=product.id) }}"><i class="bi bi-pencil"></i> {{ 'Edit product' if is_manager else 'Edit location / notes' }}</a></li>
+        {% if product.is_active %}
+        <li><a class="dropdown-item" href="{{ url_for('stock.new_movement', product=product.id, type='return') }}"><i class="bi bi-arrow-counterclockwise"></i> Record return</a></li>
+        {% if is_manager %}
+        <li><a class="dropdown-item" href="{{ url_for('stock.new_movement', product=product.id, type='adjust') }}"><i class="bi bi-sliders"></i> Adjust stock</a></li>
+        {% endif %}
+        {% endif %}
+        <li><a class="dropdown-item" href="{{ url_for('stock.movements', product=product.id) }}"><i class="bi bi-journal-text"></i> Full history</a></li>
+        {% if is_manager %}
+        <li><hr class="dropdown-divider"></li>
+        <li>
+          <form method="post" action="{{ url_for('products.toggle_archive', product_id=product.id) }}"
+                {% if product.is_active %}data-confirm="Archive {{ product.sku }}? It will be hidden from stock screens and alerts. Its history is kept and you can restore it later." data-confirm-label="Archive"{% endif %}>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if product.is_active %}
+            <button type="submit" class="dropdown-item text-danger"><i class="bi bi-archive"></i> Archive product</button>
+            {% else %}
+            <button type="submit" class="dropdown-item"><i class="bi bi-arrow-up-circle"></i> Restore product</button>
+            {% endif %}
+          </form>
+        </li>
+        {% endif %}
+      </ul>
+    </div>
+  </div>
+</div>
+
+{% if not product.is_active %}
+<div class="notice notice-muted mb-3">
+  <i class="bi bi-archive"></i>
+  <div><strong>This product is archived.</strong> It's hidden from stock screens and alerts, and stock can't be moved until it's restored.</div>
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3">
+  <div class="col-lg-7 col-xl-8">
+    <div class="card h-100">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Stock level</h2>
+          <p class="card-subtitle">Closing quantity each day for the last 60 days</p>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="chart-box chart-box-lg"><canvas id="level-chart" role="img" aria-label="Stock level over the last 60 days"></canvas></div>
+      </div>
+    </div>
+  </div>
+  {# The shelf tag: location band, count, and a Code-128 strip that a USB scanner reads back as the SKU.
+     Below 992px it comes first, so a phone shows the bin and the count before the chart. #}
+  <div class="col-lg-5 col-xl-4 order-first order-lg-0">
+    <div class="card h-100 shelf-tag" data-status="{{ product.stock_status }}">
+      {% if product.location %}
+      <div class="shelf-loc">{{ product.location }} <small>Rack / bin</small></div>
+      {% else %}
+      <div class="shelf-loc is-empty">No location set <small>Rack / bin</small></div>
+      {% endif %}
+      <div class="card-body">
+        <div class="onhand">
+          <div class="onhand-label">On hand</div>
+          <div class="onhand-value"><span id="onhand-qty">{{ product.quantity|num }}</span> <small>{{ product.unit }}</small></div>
+          <div class="onhand-note">Reorder at {{ product.reorder_level }} {{ product.unit }}</div>
+          {% set sku_bars = product.sku|code128 %}
+          {% if sku_bars %}
+          <div class="shelf-barcode" aria-hidden="true"><span class="barcode">{{ sku_bars }}</span><span class="shelf-barcode-text">{{ product.sku }}</span></div>
+          {% endif %}
+        </div>
+        <dl class="facts">
+          <dt>Cost price</dt><dd class="num">{{ product.cost_price|inr }}</dd>
+          <dt>Selling price</dt><dd class="num">{{ product.selling_price|inr }}</dd>
+          <dt>Margin</dt><dd class="num">{{ '%.1f'|format(product.margin_percent) if product.margin_percent is not none else '-' }}%</dd>
+          <dt>Stock value</dt><dd class="num" id="stock-value" data-cost="{{ product.cost_price }}">{{ product.stock_value|inr }}</dd>
+          <dt>Category</dt><dd>{{ product.category.name }}</dd>
+          <dt>Supplier</dt><dd>{{ product.supplier.name if product.supplier else '-' }}</dd>
+          <dt>Location</dt><dd>{{ product.location or '-' }}</dd>
+        </dl>
+        {% if product.description %}<p class="product-notes">{{ product.description }}</p>{% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Movement history</h2>
+      <p class="card-subtitle">Most recent first. Movements can't be edited; mistakes are fixed with an adjustment.</p>
+    </div>
+    <a class="card-link" href="{{ url_for('stock.movements', product=product.id) }}">Open in transaction log</a>
+  </div>
+  {% if history %}
+  <div class="table-responsive">
+    {# Below 576px each movement restacks into a ledger line (time and kind; who, before -> after
+       and the change). The ARIA roles keep the table semantics; product.js adds them to new rows. #}
+    <table class="table data-table history-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">When</th>
+          <th role="columnheader">Type</th>
+          <th class="text-end" role="columnheader">Change</th>
+          <th class="text-end" role="columnheader">Before &rarr; after</th>
+          <th role="columnheader">By</th>
+          <th class="d-none d-md-table-cell" role="columnheader">Details</th>
+        </tr>
+      </thead>
+      <tbody id="history-body" role="rowgroup">
+        {% for m in history %}
+        <tr role="row">
+          <td class="when" role="cell"><span title="{{ m.created_at|dt }}">{{ m.created_at|dt('%d %b, %I:%M %p') }}</span></td>
+          <td role="cell">{{ kind_badge(m.kind, m.kind_label) }}</td>
+          <td class="text-end" role="cell">{{ qty_change(m.change) }}</td>
+          <td class="text-end num text-muted" role="cell">{{ m.qty_before }} &rarr; <span class="text-body fw-semibold">{{ m.qty_after }}</span></td>
+          <td role="cell">{{ m.user.full_name }}</td>
+          <td class="d-none d-md-table-cell cell-details" role="cell">
+            {% if m.reference %}<span class="ref">{{ m.reference }}</span>{% endif %}
+            {% if m.reason %}<span class="reason">{{ m.reason_label }}</span>{% endif %}
+            {% if m.note %}<span class="note">{{ m.note }}</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ empty_state('journal', 'No movements yet', 'Record a stock-in to set the opening quantity for this product.') }}
+  {% endif %}
+</div>
+
+{% if product.is_active %}
+<div class="modal fade" id="quick-move" tabindex="-1" aria-labelledby="quick-move-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content" id="quick-move-form" novalidate
+          data-url="{{ url_for('api.create_movement', product_id=product.id) }}">
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="quick-move-title">Record movement</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="quick-product">
+          <span class="sku">{{ product.sku }}</span>
+          <span>{{ product.name }}</span>
+          <span class="ms-auto text-muted small text-nowrap"><strong id="qm-onhand" class="text-body">{{ product.quantity }}</strong> {{ product.unit }} on hand</span>
+        </div>
+        <div class="row g-3">
+          <div class="col-sm-7">
+            <label class="form-label" for="qm-kind">Type</label>
+            <select class="form-select" id="qm-kind" name="kind">
+              <option value="out">Stock out (sale / issue)</option>
+              <option value="in">Stock in (from supplier)</option>
+              <option value="return">Customer return</option>
+              {% if is_manager %}<option value="adjust">Adjustment</option>{% endif %}
+            </select>
+          </div>
+          <div class="col-sm-5">
+            <label class="form-label" for="qm-qty">Quantity</label>
+            <input type="number" class="form-control" id="qm-qty" name="quantity" min="1" step="1" required>
+          </div>
+          <div class="col-12" data-kinds="in">
+            <label class="form-label" for="qm-ref">Invoice / reference no.</label>
+            <input type="text" class="form-control" id="qm-ref" name="reference" maxlength="60" placeholder="e.g. SVCT/26-27/4412">
+            <div class="form-text">Supplier: {{ product.supplier.name if product.supplier else 'none set, use the full stock-in form' }}</div>
+          </div>
+          <div class="col-12" data-kinds="adjust">
+            <label class="form-label" for="qm-reason">Reason</label>
+            <select class="form-select" id="qm-reason" name="reason">
+              <option value="">Choose a reason</option>
+              {% for key, label in AdjustReason.LABELS.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+            </select>
+            <div class="form-text">Use a negative number to reduce stock, e.g. -2.</div>
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="qm-note">Note <span class="text-muted fw-normal">(optional)</span></label>
+            <input type="text" class="form-control" id="qm-note" name="note" maxlength="255">
+          </div>
+        </div>
+        <div class="alert alert-danger d-none mt-3 mb-0" id="qm-error" role="alert"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="qm-submit">Save movement</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<script type="application/json" id="level-data">{{ chart|tojson }}</script>
+{% endblock %}
+
+{% block chart_lib %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"
+        integrity="sha384-NrKB+u6Ts6AtkIhwPixiKTzgSKNblyhlk0Sohlgar9UHUBzai/sgnNNWWd291xqt" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/product.js') }}"></script>
+{% endblock %}

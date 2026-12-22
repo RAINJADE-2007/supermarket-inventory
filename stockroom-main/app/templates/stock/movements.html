@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% from "_macros.html" import kind_badge, qty_change, pagination, empty_state %}
+{% block title %}Transactions{% endblock %}
+
+{% block content %}
+{% set has_filters = filters.from or filters.to or filters.type or filters.product or filters.user %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Transaction log</h1>
+    <p class="page-subtitle">Every stock movement, newest first. Times are in IST.</p>
+  </div>
+  <div class="page-actions">
+    {% if current_user.has_role(Role.MANAGER) %}
+    <a class="btn btn-light" href="{{ url_for('stock.export_movements', **request.args.to_dict()) }}">
+      <i class="bi bi-download"></i> Export CSV
+    </a>
+    {% endif %}
+    <a class="btn btn-primary" href="{{ url_for('stock.new_movement') }}"><i class="bi bi-plus-lg"></i> Record movement</a>
+  </div>
+</div>
+
+<div class="card">
+  <form class="filter-bar filter-bar-wrap" method="get" action="{{ url_for('stock.movements') }}">
+    <div class="filter-field">
+      <label for="f-from">From</label>
+      <input type="date" id="f-from" name="from" class="form-control" value="{{ filters.from }}">
+    </div>
+    <div class="filter-field">
+      <label for="f-to">To</label>
+      <input type="date" id="f-to" name="to" class="form-control" value="{{ filters.to }}">
+    </div>
+    <div class="filter-field">
+      <label for="f-type">Type</label>
+      <select id="f-type" name="type" class="form-select">
+        <option value="">All types</option>
+        {% for key, label in MovementType.LABELS.items() %}
+        <option value="{{ key }}"{% if filters.type == key %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filter-field filter-field-wide">
+      <label for="f-product">Product</label>
+      <select id="f-product" name="product" class="form-select">
+        <option value="">All products</option>
+        {% for p in products %}
+        <option value="{{ p.id }}"{% if filters.product == p.id %} selected{% endif %}>{{ p.sku }} &middot; {{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filter-field">
+      <label for="f-user">Recorded by</label>
+      <select id="f-user" name="user" class="form-select">
+        <option value="">Anyone</option>
+        {% for u in users %}
+        <option value="{{ u.id }}"{% if filters.user == u.id %} selected{% endif %}>{{ u.full_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filter-buttons">
+      <button type="submit" class="btn btn-secondary">Filter</button>
+      {% if has_filters %}<a class="btn btn-link text-muted" href="{{ url_for('stock.movements') }}">Clear</a>{% endif %}
+    </div>
+  </form>
+
+  {% if page.items %}
+  <div class="table-responsive">
+    {# Below 576px each movement restacks into one ledger line; the ARIA roles keep the table semantics #}
+    <table class="table data-table movements-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">When</th>
+          <th role="columnheader">Product</th>
+          <th role="columnheader">Type</th>
+          <th class="text-end" role="columnheader">Change</th>
+          <th class="text-end d-none d-md-table-cell" role="columnheader">Before &rarr; after</th>
+          <th class="d-none d-xl-table-cell" role="columnheader">By</th>
+          <th class="d-none d-xl-table-cell" role="columnheader">Details</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for m in page.items %}
+        <tr role="row">
+          <td class="when" role="cell">
+            <div>{{ m.created_at|dt('%d %b %Y') }}</div>
+            <div class="cell-sub">{{ m.created_at|dt('%I:%M %p') }}</div>
+            {# The By column joins at 1200; from 768 to 1199 who recorded it rides under the time #}
+            <div class="cell-sub when-by d-none d-md-block d-xl-none">by {{ m.user.full_name }}</div>
+          </td>
+          <td class="cell-product" role="cell">
+            <a class="product-link" href="{{ url_for('products.detail', product_id=m.product_id) }}">{{ m.product.name }}</a>
+            <div class="cell-sub"><span class="sku sku-sm">{{ m.product.sku }}</span></div>
+          </td>
+          <td role="cell">{{ kind_badge(m.kind, m.kind_label) }}</td>
+          <td class="text-end" role="cell">{{ qty_change(m.change) }}</td>
+          <td class="text-end num text-muted d-none d-md-table-cell" role="cell">{{ m.qty_before }} &rarr; <span class="text-body fw-semibold">{{ m.qty_after }}</span></td>
+          <td class="d-none d-xl-table-cell text-nowrap" role="cell">{{ m.user.full_name }}</td>
+          <td class="d-none d-xl-table-cell cell-details" role="cell">
+            {% if m.supplier %}<span class="supplier">{{ m.supplier.name }}</span>{% endif %}
+            {% if m.reference %}<span class="ref">{{ m.reference }}</span>{% endif %}
+            {% if m.reason %}<span class="reason">{{ m.reason_label }}</span>{% endif %}
+            {% if m.note %}<span class="note">{{ m.note }}</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(page, 'movements') }}
+  {% elif has_filters %}
+  {{ empty_state('funnel', 'No movements match these filters', 'Widen the date range or clear a filter.', url_for('stock.movements'), 'Clear filters') }}
+  {% else %}
+  {{ empty_state('journal', 'No movements recorded yet', 'Stock-ins, sales, returns and adjustments will show up here.', url_for('stock.new_movement'), 'Record the first one') }}
+  {% endif %}
+</div>
+{% endblock %}

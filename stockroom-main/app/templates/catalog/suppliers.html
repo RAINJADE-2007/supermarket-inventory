@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_macros.html" import empty_state %}
+{% block title %}Suppliers{% endblock %}
+
+{% block content %}
+{% set is_manager = current_user.has_role(Role.MANAGER) %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Suppliers</h1>
+    <p class="page-subtitle">{{ suppliers|length }} suppliers. Suppliers referenced by products or stock-in records can't be deleted.</p>
+  </div>
+  {% if is_manager %}
+  <div class="page-actions">
+    <a class="btn btn-primary" href="{{ url_for('catalog.edit_supplier') }}"><i class="bi bi-plus-lg"></i> Add supplier</a>
+  </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  {% if suppliers %}
+  <div class="table-responsive">
+    {# Below 576px each row restacks (stack-table); the ARIA roles keep the table semantics #}
+    <table class="table data-table stack-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">Supplier</th>
+          <th role="columnheader">Contact</th>
+          <th class="d-none d-lg-table-cell" role="columnheader">City</th>
+          <th class="d-none d-xl-table-cell" role="columnheader">GSTIN</th>
+          <th class="text-end" role="columnheader">Products</th>
+          {% if is_manager %}<th class="text-end" role="columnheader">Actions</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for s in suppliers %}
+        <tr role="row">
+          <td class="fw-semibold" role="cell">{{ s.name }}</td>
+          <td role="cell">
+            <div>{{ s.contact_name or '-' }}</div>
+            <div class="cell-sub">
+              {% if s.phone %}<i class="bi bi-telephone"></i> {{ s.phone }}{% endif %}
+              {% if s.email %}<span class="d-none d-md-inline"> &middot; {{ s.email }}</span>{% endif %}
+            </div>
+          </td>
+          <td class="d-none d-lg-table-cell" role="cell">{{ s.city or '-' }}</td>
+          <td class="d-none d-xl-table-cell" role="cell"><span class="mono-sm">{{ s.gstin or '-' }}</span></td>
+          <td class="text-end num" role="cell" data-label="Products"><a href="{{ url_for('products.index', supplier=s.id) }}">{{ counts.get(s.id, 0) }}</a></td>
+          {% if is_manager %}
+          <td class="text-end text-nowrap" role="cell">
+            <a class="btn btn-sm btn-light" href="{{ url_for('catalog.edit_supplier', supplier_id=s.id) }}" aria-label="Edit {{ s.name }}"><i class="bi bi-pencil"></i></a>
+            <form class="d-inline" method="post" action="{{ url_for('catalog.delete_supplier', supplier_id=s.id) }}"
+                  data-confirm="Delete the supplier '{{ s.name }}'? This can't be undone." data-confirm-label="Delete">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn btn-sm btn-light text-danger" aria-label="Delete {{ s.name }}"><i class="bi bi-trash3"></i></button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {{ empty_state('truck', 'No suppliers yet', 'Add the distributors you buy from so stock-ins can be traced back to them.') }}
+  {% endif %}
+</div>
+{% endblock %}

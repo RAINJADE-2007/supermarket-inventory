@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block page_id %}login{% endblock %}
+
+{% block public_content %}
+{# A staff-entry sign standing in a taped-off bay on the warehouse floor. "STAFF ENTRANCE" is painted
+   on the concrete by .auth-floor::after, so screen readers don't announce it. #}
+<div class="auth-floor">
+  <div class="entry-zone bay">
+    <section class="entry-sign" aria-labelledby="entry-title">
+      <header class="entry-head">
+        <div class="brand"><span class="brand-mark"><i class="bi bi-box-seam"></i></span><span class="brand-name">{{ app_name }}</span></div>
+        <div class="entry-store">{{ store_label }}<br>Staff entry</div>
+      </header>
+
+      <div class="entry-body auth-card">
+        <h1 id="entry-title">Staff sign-in</h1>
+        <p class="auth-sub">Use the account your admin set up for you.</p>
+
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+        <div class="alert alert-{{ category }} auth-alert mb-3" role="alert">
+          <i class="bi {{ 'bi-exclamation-octagon' if category == 'danger' else 'bi-info-circle' }}"></i>
+          <span>{{ message }}</span>
+        </div>
+        {% endfor %}
+
+        <form method="post" novalidate>
+          {{ form.hidden_tag() }}
+          <div class="mb-3">
+            {{ form.username.label(class="form-label") }}
+            {{ form.username(class="form-control form-control-lg" ~ (" is-invalid" if form.username.errors else ""),
+                             autocomplete="username", autofocus=true, autocapitalize="none", spellcheck="false") }}
+            {% for e in form.username.errors %}<div class="invalid-feedback">{{ e }}</div>{% endfor %}
+          </div>
+          <div class="mb-3">
+            {{ form.password.label(class="form-label") }}
+            <div class="input-group input-group-lg password-group{% if form.password.errors %} has-validation{% endif %}">
+              {{ form.password(class="form-control" ~ (" is-invalid" if form.password.errors else ""), autocomplete="current-password") }}
+              <button class="btn btn-outline-secondary" type="button" data-toggle-password aria-label="Show password">
+                <i class="bi bi-eye"></i>
+              </button>
+              {% for e in form.password.errors %}<div class="invalid-feedback">{{ e }}</div>{% endfor %}
+            </div>
+          </div>
+          <div class="form-check mb-4">
+            {{ form.remember(class="form-check-input") }}
+            {{ form.remember.label(class="form-check-label") }}
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg w-100">Sign in</button>
+        </form>
+
+        <p class="auth-help">Forgot your password? An admin can reset it from the Users page.</p>
+      </div>
+
+      <footer class="entry-rules">
+        <h2>Site rules</h2>
+        <ol>
+          <li>Every quantity change is kept in an append-only ledger, under your name.</li>
+          <li>Admins, managers and staff each have their own level of access.</li>
+          <li>Stock levels and low-stock alerts update live.</li>
+        </ol>
+        <p class="auth-foot">For internal use. Activity on this system is logged.</p>
+      </footer>
+    </section>
+  </div>
+</div>
+{% endblock %}

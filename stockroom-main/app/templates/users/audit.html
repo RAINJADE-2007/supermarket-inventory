@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pagination, empty_state %}
+{% block title %}Audit log{% endblock %}
+
+{% macro render_details(details) -%}
+{% if details %}
+<ul class="change-list">
+  {% for key, value in details.items() %}
+  <li>
+    <span class="change-key">{{ key|replace('_', ' ') }}</span>
+    {% if value is sequence and value is not string and value|length == 2 %}
+    <span class="change-old">{{ value[0] if value[0] not in (none, '') else 'empty' }}</span>
+    <i class="bi bi-arrow-right"></i>
+    <span class="change-new">{{ value[1] if value[1] not in (none, '') else 'empty' }}</span>
+    {% else %}
+    <span class="change-new">{{ value }}</span>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{%- endmacro %}
+
+{% block content %}
+{% set has_filters = filters.action or filters.user or filters.q or filters.from or filters.to %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Audit log</h1>
+    <p class="page-subtitle">Sign-ins, lockouts, user changes and product edits, with the IP address they came from. Times are in IST.</p>
+  </div>
+</div>
+
+<div class="card">
+  <form class="filter-bar filter-bar-wrap" method="get" action="{{ url_for('users.audit_log') }}">
+    <div class="filter-field">
+      <label for="a-action">Event</label>
+      <select id="a-action" name="action" class="form-select">
+        <option value="">All events</option>
+        {% for group in groups %}
+        <optgroup label="{{ group|title }}">
+          <option value="{{ group }}"{% if filters.action == group %} selected{% endif %}>All {{ group }} events</option>
+          {% for a in actions if a.startswith(group ~ '.') %}
+          <option value="{{ a }}"{% if filters.action == a %} selected{% endif %}>{{ a }}</option>
+          {% endfor %}
+        </optgroup>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filter-field">
+      <label for="a-user">User</label>
+      <select id="a-user" name="user" class="form-select">
+        <option value="">Anyone</option>
+        {% for u in users %}<option value="{{ u.id }}"{% if filters.user == u.id %} selected{% endif %}>{{ u.full_name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="filter-field filter-field-wide">
+      <label for="a-q">Search</label>
+      <input type="search" id="a-q" name="q" class="form-control" placeholder="Target, username or IP" value="{{ filters.q }}">
+    </div>
+    <div class="filter-field">
+      <label for="a-from">From</label>
+      <input type="date" id="a-from" name="from" class="form-control" value="{{ filters.from }}">
+    </div>
+    <div class="filter-field">
+      <label for="a-to">To</label>
+      <input type="date" id="a-to" name="to" class="form-control" value="{{ filters.to }}">
+    </div>
+    <div class="filter-buttons">
+      <button type="submit" class="btn btn-secondary">Filter</button>
+      {% if has_filters %}<a class="btn btn-link text-muted" href="{{ url_for('users.audit_log') }}">Clear</a>{% endif %}
+    </div>
+  </form>
+
+  {% if page.items %}
+  <div class="table-responsive">
+    {# Below 576px each event restacks into one ledger line; the ARIA roles keep the table semantics #}
+    <table class="table data-table audit-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">When</th>
+          <th role="columnheader">Event</th>
+          <th role="columnheader">User</th>
+          <th role="columnheader">Target</th>
+          <th class="d-none d-lg-table-cell" role="columnheader">Details</th>
+          <th class="d-none d-md-table-cell" role="columnheader">IP address</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for e in page.items %}
+        {% set tone = 'bad' if e.action in ('login.failed', 'login.blocked', 'account.locked') else ('auth' if e.action.startswith(('login', 'logout', 'password')) else 'change') %}
+        <tr role="row">
+          <td class="when" role="cell">
+            <div>{{ e.created_at|dt('%d %b %Y') }}</div>
+            <div class="cell-sub">{{ e.created_at|dt('%I:%M:%S %p') }}</div>
+          </td>
+          <td role="cell"><span class="event-tag event-{{ tone }}">{{ e.action }}</span></td>
+          <td class="text-nowrap" role="cell">{{ e.user.full_name if e.user else (e.username or '-') }}</td>
+          <td role="cell"><span class="mono-sm">{{ e.target or '-' }}</span></td>
+          <td class="d-none d-lg-table-cell" role="cell">{{ render_details(e.details) }}</td>
+          <td class="d-none d-md-table-cell" role="cell"><span class="mono-sm text-muted">{{ e.ip_address or '-' }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pagination(page, 'events') }}
+  {% else %}
+  {{ empty_state('shield-check', 'No matching events', 'Try a wider date range or a different event type.', url_for('users.audit_log') if has_filters else None, 'Clear filters') }}
+  {% endif %}
+</div>
+{% endblock %}

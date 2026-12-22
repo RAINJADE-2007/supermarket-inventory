@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar %}
+{% block title %}Users{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Users &amp; roles</h1>
+    <p class="page-subtitle">Accounts are created here; there's no public sign-up. New and reset accounts must pick their own password on first sign-in.</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-light" href="{{ url_for('users.audit_log') }}"><i class="bi bi-shield-check"></i> Audit log</a>
+    <a class="btn btn-primary" href="{{ url_for('users.create_user') }}"><i class="bi bi-person-plus"></i> Add user</a>
+  </div>
+</div>
+
+<div class="role-strip mb-3">
+  <div class="role-card">
+    <span class="role-pill role-admin">Admin</span>
+    <p>Everything, plus user management and the audit log.</p>
+  </div>
+  <div class="role-card">
+    <span class="role-pill role-manager">Manager</span>
+    <p>Products, prices, catalogue, adjustments, reports and exports.</p>
+  </div>
+  <div class="role-card">
+    <span class="role-pill role-staff">Staff</span>
+    <p>View stock, record stock in, out and returns, view transactions.</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-responsive">
+    {# Below 576px each person restacks (stack-table); the ARIA roles keep the table semantics.
+       A deactivated user's row is marked (band, grey hard hat, boxed tag), never faded. #}
+    <table class="table data-table stack-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader">User</th>
+          <th role="columnheader">Role</th>
+          <th role="columnheader">Status</th>
+          <th class="d-none d-lg-table-cell" role="columnheader">Last sign-in</th>
+          <th class="text-end" role="columnheader">Actions</th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for u in users %}
+        <tr class="{{ 'row-muted' if not u.is_active }}" role="row">
+          <td role="cell">
+            <div class="user-cell">
+              {{ avatar(u) }}
+              <div>
+                <div class="fw-semibold">{{ u.full_name }}{% if u.id == current_user.id %} <span class="you-tag">You</span>{% endif %}</div>
+                <div class="cell-sub">@{{ u.username }}{% if u.email %} &middot; {{ u.email }}{% endif %}</div>
+              </div>
+            </div>
+          </td>
+          <td role="cell"><span class="role-pill role-{{ u.role }}">{{ u.role|title }}</span></td>
+          <td role="cell">
+            {% if not u.is_active %}<span class="state-tag state-off"><i class="bi bi-pause-circle"></i> Deactivated</span>
+            {% elif u.is_locked %}<span class="state-tag state-locked"><i class="bi bi-lock"></i> Locked until {{ u.locked_until|dt('%I:%M %p') }}</span>
+            {% elif u.must_change_password %}<span class="state-tag state-pending"><i class="bi bi-key"></i> Must set password</span>
+            {% else %}<span class="state-tag state-on"><i class="bi bi-check-circle"></i> Active</span>{% endif %}
+          </td>
+          <td class="d-none d-lg-table-cell text-muted" role="cell">
+            {% if u.last_login_at %}<span title="{{ u.last_login_at|dt }}">{{ u.last_login_at|ago }}</span>{% else %}Never{% endif %}
+          </td>
+          <td class="text-end text-nowrap" role="cell">
+            <a class="btn btn-sm btn-light" href="{{ url_for('users.edit_user', user_id=u.id) }}" aria-label="Edit {{ u.username }}"><i class="bi bi-pencil"></i></a>
+            <button type="button" class="btn btn-sm btn-light" data-bs-toggle="modal" data-bs-target="#reset-modal"
+                    data-reset-url="{{ url_for('users.reset_password', user_id=u.id) }}" data-username="{{ u.username }}"
+                    aria-label="Reset password for {{ u.username }}"><i class="bi bi-key"></i></button>
+            {% if u.id != current_user.id %}
+            <form class="d-inline" method="post" action="{{ url_for('users.toggle_active', user_id=u.id) }}"
+                  {% if u.is_active %}data-confirm="Deactivate {{ u.username }}? They'll be signed out and won't be able to sign in until reactivated." data-confirm-label="Deactivate"{% endif %}>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              {% if u.is_active %}
+              <button type="submit" class="btn btn-sm btn-light text-danger" aria-label="Deactivate {{ u.username }}"><i class="bi bi-person-slash"></i></button>
+              {% else %}
+              <button type="submit" class="btn btn-sm btn-light text-success" aria-label="Reactivate {{ u.username }}"><i class="bi bi-person-check"></i></button>
+              {% endif %}
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="modal fade" id="reset-modal" tabindex="-1" aria-labelledby="reset-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content" method="post" id="reset-form" novalidate>
+      {{ reset_form.hidden_tag() }}
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="reset-title">Reset password for <span data-reset-username></span></h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted small">Set a temporary password and share it with them in person. They'll have to replace it the next time they sign in. This also clears any lockout.</p>
+        {{ reset_form.password.label(class="form-label") }}
+        {{ reset_form.password(class="form-control", autocomplete="new-password") }}
+        <div class="form-text">{{ hint }}</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Set temporary password</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

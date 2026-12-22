@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stock_badge, empty_state %}
+{% block title %}Low stock{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Low stock alerts</h1>
+    <p class="page-subtitle">
+      {% if items %}{{ items|length }} product{{ 's' if items|length != 1 }} at or below reorder level, {{ out_count }} of them out of stock.
+      Most urgent first.{% else %}Nothing to reorder right now.{% endif %}
+    </p>
+  </div>
+</div>
+
+{% if items %}
+<div class="notice notice-muted mb-3">
+  <i class="bi bi-lightbulb"></i>
+  <div>The suggested quantity covers the last 30 days of sales or twice the reorder level, whichever is more, minus what's already on the shelf.</div>
+</div>
+
+<div class="card">
+  <div class="table-responsive">
+    {# A pick sheet: hazard tape (low) or keep-clear tape (out) down each row's leading edge.
+       Below 1280px the Level gauge column steps out (the gauge moves under On hand) and below
+       1200px Sold, 30 days does too (it moves under the status tag), so nothing scrolls and
+       nothing is lost; below 768px each row restacks into a pick ticket.
+       The ARIA roles keep the table semantics. #}
+    <table class="table data-table alerts-table align-middle mb-0" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th class="cell-product" role="columnheader">Product</th>
+          <th role="columnheader">Status</th>
+          <th class="text-end" role="columnheader">On hand / reorder at</th>
+          <th class="d-none d-md-table-cell cell-meter" role="columnheader">Level</th>
+          <th class="text-end d-none d-xl-table-cell" role="columnheader">Sold, 30 days</th>
+          <th class="text-end" role="columnheader">Suggested order</th>
+          <th role="columnheader"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {% for row in items %}
+        {% set p = row.product %}
+        <tr role="row">
+          <td class="cell-product" role="cell">
+            <a class="product-link" href="{{ url_for('products.detail', product_id=p.id) }}">{{ p.name }}</a>
+            <div class="cell-sub">
+              <span class="sku sku-sm">{{ p.sku }}</span>
+              {% if p.supplier %}&middot; <span title="{{ p.supplier.phone }}">{{ p.supplier.name }}</span>{% endif %}
+            </div>
+          </td>
+          <td role="cell">{{ stock_badge(p.stock_status) }}
+            <div class="cell-sub fold-sold d-none d-md-block d-xl-none"><span class="num">{{ row.demand }}</span> sold in 30 days</div>
+          </td>
+          {% set level = [100, (p.quantity / p.reorder_level * 100) if p.reorder_level else 0]|min|round(1) %}
+          <td class="text-end num" role="cell" data-label="On hand / reorder"><strong>{{ p.quantity }}</strong> <span class="unit">/ {{ p.reorder_level }} {{ p.unit }}</span>
+            <div class="meter meter-{{ p.stock_status }} fold-meter"><span data-width="{{ level }}"></span></div>
+          </td>
+          <td class="d-none d-md-table-cell cell-meter" role="cell">
+            <div class="meter meter-{{ p.stock_status }}"><span data-width="{{ level }}"></span></div>
+          </td>
+          <td class="text-end num d-none d-xl-table-cell" role="cell">{{ row.demand }}</td>
+          <td class="text-end num" role="cell" data-label="Suggested"><span class="suggested">{{ row.suggested }} {{ p.unit }}</span></td>
+          <td class="text-end" role="cell">
+            <a class="btn btn-sm btn-light text-nowrap" href="{{ url_for('stock.new_movement', product=p.id, type='in') }}">
+              <i class="bi bi-box-arrow-in-down"></i> Receive
+            </a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% else %}
+<div class="card">
+  {{ empty_state('check2-circle', 'All stocked up', 'Every active product is above its reorder level. New alerts appear here as soon as a movement pushes something below it.') }}
+</div>
+{% endif %}
+{% endblock %}

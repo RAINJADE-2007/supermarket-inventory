@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field %}
+{% block title %}Record movement{% endblock %}
+{% block page_id %}movement{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Record a stock movement</h1>
+    <p class="page-subtitle">Every change to a product's quantity goes through here and is logged against your name.</p>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-light" href="{{ url_for('stock.movements') }}"><i class="bi bi-journal-text"></i> Transaction log</a>
+  </div>
+</div>
+
+{% set kind_meta = {
+  'in': ('box-arrow-in-down', 'Goods received from a supplier'),
+  'out': ('box-arrow-up', 'Sale or internal issue'),
+  'return': ('arrow-counterclockwise', 'Customer brings an item back'),
+  'adjust': ('sliders', 'Damage, loss or count correction'),
+} %}
+
+<div class="row g-3">
+  <div class="col-xl-8">
+    <form method="post" class="card" novalidate id="movement-form">
+      {{ form.hidden_tag() }}
+      <div class="card-body">
+        <fieldset class="mb-4">
+          <legend class="form-label">Movement type</legend>
+          <div class="kind-picker">
+            {% for value, label in form.kind.choices %}
+            <input type="radio" class="btn-check" name="kind" id="kind-{{ value }}" value="{{ value }}"
+                   {% if form.kind.data == value %}checked{% endif %} autocomplete="off">
+            <label class="kind-option kind-{{ value }}" for="kind-{{ value }}">
+              <i class="bi bi-{{ kind_meta[value][0] }}"></i>
+              <span class="kind-option-title">{{ label }}</span>
+              <span class="kind-option-text">{{ kind_meta[value][1] }}</span>
+            </label>
+            {% endfor %}
+          </div>
+          {% for e in form.kind.errors %}<div class="text-danger small mt-1">{{ e }}</div>{% endfor %}
+        </fieldset>
+
+        <div class="row">
+          <div class="col-md-8 mb-3">
+            <label class="form-label" for="product_id">Product</label>
+            <select name="product_id" id="product_id" class="form-select{% if form.product_id.errors %} is-invalid{% endif %}" data-product-select>
+              <option value="0">Choose a product</option>
+              {% for category, items in form.products|groupby('category.name') %}
+              <optgroup label="{{ category }}">
+                {% for p in items %}
+                <option value="{{ p.id }}" data-qty="{{ p.quantity }}" data-unit="{{ p.unit }}"
+                        data-reorder="{{ p.reorder_level }}" data-location="{{ p.location }}"
+                        data-supplier="{{ p.supplier_id or 0 }}"
+                        {% if form.product_id.data == p.id %}selected{% endif %}>{{ p.sku }} &middot; {{ p.name }}</option>
+                {% endfor %}
+              </optgroup>
+              {% endfor %}
+            </select>
+            {% for e in form.product_id.errors %}<div class="invalid-feedback">{{ e }}</div>{% endfor %}
+            <div class="product-peek d-none" id="product-peek">
+              <span><i class="bi bi-stack"></i> On hand <strong id="peek-qty"></strong></span>
+              <span><i class="bi bi-bell"></i> Reorder at <strong id="peek-reorder"></strong></span>
+              <span><i class="bi bi-geo-alt"></i> <strong id="peek-location"></strong></span>
+            </div>
+          </div>
+          <div class="col-md-4 mb-3">
+            <label class="form-label" for="quantity" id="quantity-label">Quantity</label>
+            {{ form.quantity(class="form-control" ~ (" is-invalid" if form.quantity.errors else ""), inputmode="numeric", step="1") }}
+            {% for e in form.quantity.errors %}<div class="invalid-feedback">{{ e }}</div>{% endfor %}
+            <div class="form-text" id="quantity-help">Whole units, at least 1.</div>
+          </div>
+        </div>
+
+        <div class="row" data-kinds="in">
+          <div class="col-md-6">{{ field(form.supplier_id) }}</div>
+          <div class="col-md-6">{{ field(form.reference, placeholder="e.g. SVCT/26-27/4412") }}</div>
+        </div>
+
+        <div class="row" data-kinds="adjust">
+          <div class="col-md-6">{{ field(form.reason) }}</div>
+        </div>
+
+        {{ field(form.note, rows=2, placeholder="Optional: customer name, order number, what happened") }}
+      </div>
+      <div class="card-footer form-footer">
+        <span class="text-muted small"><i class="bi bi-lock"></i> Saved movements can't be edited or deleted.</span>
+        <button type="submit" class="btn btn-primary"><i class="bi bi-check2"></i> Record movement</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="col-xl-4">
+    <div class="card help-card">
+      <div class="card-body">
+        <h2 class="card-title mb-3">How movements work</h2>
+        <dl class="help-list">
+          <dt>{{ MovementType.LABELS['in'] }}</dt>
+          <dd>Adds stock. Needs the supplier and their invoice or challan number.</dd>
+          <dt>{{ MovementType.LABELS['out'] }}</dt>
+          <dd>Removes stock for a sale or internal use. You can't take out more than is on hand.</dd>
+          <dt>{{ MovementType.LABELS['return'] }}</dt>
+          <dd>Adds back an item a customer returned in sellable condition.</dd>
+          <dt>{{ MovementType.LABELS['adjust'] }}</dt>
+          <dd>Managers only. Fixes the count for damage, loss or a shelf count that doesn't match, and always needs a reason.</dd>
+        </dl>
+        <p class="small text-muted mb-0">Recorded something wrong? A manager can reverse it with an adjustment, so the history still shows both the mistake and the fix.</p>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/movement.js') }}"></script>
+{% endblock %}
