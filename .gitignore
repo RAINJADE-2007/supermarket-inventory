@@ -1,3 +1,4 @@
+/inventory-admin.bin
 /build/
 /out/
 /supermarket
@@ -9,3 +10,13 @@
 /.vs/
 /.vscode/
 /.idea/
+
+# Runtime files
+/backups/
+/库存记录.txt
+/库存流水.txt
+/库存数据路径.txt
+/自动备份状态.txt
+__pycache__/
+*.pyc
+.venv/
