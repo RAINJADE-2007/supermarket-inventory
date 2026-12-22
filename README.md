@@ -1,21 +1,52 @@
 # 超市商品库存管理系统
 
-这是一个 C++11 商品库存管理程序，提供 Windows 桌面版和命令行版。两个版本使用相同的业务函数和 TSV 文件格式，最多管理 1,000 种商品。
+这是一个 C++11 商品库存管理程序，提供 Windows 桌面版和命令行版。两个版本使用相同的业务函数和 TSV 文件格式，动态顺序表最多管理 90,000 种在库商品，以保证极端情况下总金额仍在 64 位整数范围内。
+
+## V2.3 快速开始
+
+Windows 用户可运行根目录中的 supermarket-desktop.exe。首次使用可载入示例，选择“保存到文件”创建自己的库存记录，再进行出入库操作。总览中的金额柱条统一为黑色，库存状态保留分色提示。
+
+- src 和 include 目录包含库存业务、索引和算法实验。桌面界面和 OpenMoji 图标位于 gui 目录。
+- tests 目录包含核心、算法和窗口测试。请在 Windows 项目根目录运行 ./tests/check.ps1，使用支持 POSIX 线程的 MinGW-w64。
+- Excel 为可选功能。在 Python 3.11 或更新版本下运行 python -m pip install -r requirements.txt。
+- 库存、流水、自动备份、路径配置和本机管理员文件留在本地。不要提交真实经营数据。
+
+## 界面预览
+
+![动态分类货架（示例库存）](docs/shelf.png)
+
+![算法实验（模拟数据）](docs/lab.png)
+
+## 货架和算法实验
+
+- 货架每个图标代表一种在库商品记录，最多展示 8 个，标签显示实际种数。同一编号增减库存不改变图标数。图标按类别和名称关键词匹配，未匹配时使用同类示意图。返回货架时可看见数量变化。图标由 [OpenMoji](https://openmoji.org/) 设计，原图及组合购物篮按 [CC BY-SA 4.0](gui/openmoji/LICENSE.txt) 提供，见 [署名说明](gui/openmoji/NOTICE.txt)。
+- 从左侧“算法实验”选择项目，调整来源、规模上限、重复次数和查找命中率。点击运行，悬停曲线查看数值，点击固定明细。运行期间可切页或取消。使用当前库存时，仅对启动实验时的副本进行固定种子洗牌和抽样，样本不超过实际种数。
+- 查找按商品编号进行，每轮 200 次混合查询，表中另列索引构建时间。排序以库存数量为键，超过 5,000 种跳过冒泡和插入。分类比较逐组扫描、树和哈希。补货比较低库存候选的全量排序及逐个入堆出堆，不含筛选时间。
+- 内存使用自定义分配器记录索引容器请求的峰值，包括树节点或哈希桶，不含原始商品、公共输入输出、栈和分配器开销。内存页的顺序索引保存行号，树及哈希索引保存编号引用和行号。其他页只计相应额外容器或归并缓冲区。时间以本机实测均值为准，对数坐标最小显示 0.001，表格保留实测值。结果校验在计时段之外完成。
+
+## V2 快速使用
+
+- 从“账户”设置本机管理员密码（至少 8 位），未登录时只读。首次执行写操作也会提示设置。密码校验文件为程序目录中的 inventory-admin.bin。此功能限制桌面操作，命令行和本地数据文件未设置访问控制。
+- 编辑、入库、出库、报损可以先点击按钮再点商品，按 Esc 退出选择。已有选中行时直接操作该行。类别和报损原因可下拉选择或输入新值。流水变化量带正负号。
+- “库存工具”提供价格（分）及库存范围筛选、盘点、回收站、资料撤销/重做和 Excel 导入导出。盘点按差额生成流水。资料操作最多撤销八步，切换数据、报损提交、审核或库存变更会清空撤销记录。删除、恢复和修改资料后记得保存。
+- “分析与预警”可查看补货建议、到期日期、库存趋势或进入算法性能实验中心。补货优先考虑库存相对预警线最低的商品，默认补到预警值加一。每个商品可填一个到期日，临期窗口为 7 天。
+- Excel 仅转换库存资料，含回收站，不含历史。用导出的 xlsx 作为模板，编号列保留文本格式，不能使用公式。导入替换当前列表，保存成库存文本后才能记账。Excel 辅助程序需 Python 3.11+ 和 openpyxl、defusedxml，换电脑时可将 INVENTORY_PYTHON 环境变量设为 python.exe 的绝对路径。
+- 旧版只认识六列库存。若设置了到期日或回收站非空，V2 保存时会在末尾追加 expiry 和 deleted 两列（YYYY-MM-DD 或空，0 或 1）。此时请使用 V2 打开。两个版本共用数据目录，避免同时运行。
 
 ## Windows 桌面版
 
-双击项目目录中的 `supermarket-desktop.exe`。左侧可切换库存总览、商品管理、低库存预警、分类统计、报损审核、库存流水和备份恢复。总览展示库存指标、分类金额和库存状态。商品表支持搜索、按类别筛选和点击表头排序。选中商品后可编辑、入库、普通出库或提交报损申请。报损通过独立审核窗口确认后才扣减库存。
+双击项目目录中的 `supermarket-desktop.exe`。分类统计页点击购物篮查看该类明细、总量和金额，类别较多时可在货架上滚动或点两侧箭头。左侧可切换库存总览、商品管理、低库存预警、分类统计、报损审核、库存流水、备份恢复和算法实验。总览展示库存指标、分类金额和库存状态。商品表支持搜索、按类别筛选和点击表头排序。选中商品后可编辑、入库、普通出库或提交报损申请。报损通过独立审核窗口确认后才扣减库存。
 
 桌面版启动时会读取上次使用的商品文件、库存流水和自动备份状态。可以通过右上角的按钮导入自己的库存文件或保存商品资料。入库、普通出库和审核通过的报损会立即保存商品库存及对应流水。库存流水窗口展示变动前后数量和报损申请关联。备份恢复页面可创建和校验备份，并在恢复前生成当前数据备份。载入示例、导入新文件或退出前，程序会在有未保存的商品资料修改时提示确认。
 
-桌面版支持 Windows 10（1703 及以上）和 Windows 11。仪表板使用 Direct2D 和 DirectWrite，按显示器的 DPI 实时绘制文字、图表和跟随指针的局部高光。渲染优先使用硬件加速，硬件路径不可用时回退到软件渲染。编辑框、商品表和文件对话框使用 Windows 原生控件。
+桌面版支持 Windows 10（1703 及以上）和 Windows 11。仪表板使用 Direct2D 和 DirectWrite，按显示器的 DPI 实时绘制文字、图表和跟随指针的局部高光。使用 Direct2D 缓冲绘制，悬浮动画只更新卡片或货架区域，切换页面时批量调整控件。编辑框、商品表和文件对话框使用 Windows 原生控件。
 
 若需从源码构建，在项目根目录打开 PowerShell，使用 MinGW-w64 的 `g++` 和 `windres`。
 
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 windres -I gui -i gui/windows.rc -o build/inventory-resource.o
-g++ -O2 -std=c++11 -Wall -Wextra -Wpedantic -municode -mwindows -Iinclude -Igui gui/main.cpp gui/surface.cpp gui/operations_dialogs.cpp gui/backup_dialog.cpp src/product.cpp src/stock.cpp src/query.cpp src/data_io.cpp build/inventory-resource.o -o supermarket-desktop.exe -lcomctl32 -lcomdlg32 -lgdi32 -lgdiplus -ldwmapi -ld2d1 -ldwrite -lshell32 -lole32
+g++ -O2 -std=c++11 -Wall -Wextra -Wpedantic -municode -mwindows -Iinclude -Igui gui/main.cpp gui/surface.cpp gui/operations_dialogs.cpp gui/backup_dialog.cpp src/product.cpp src/stock.cpp src/query.cpp src/data_io.cpp build/inventory-resource.o -o supermarket-desktop.exe -lcomctl32 -lcomdlg32 -lgdi32 -lgdiplus -ldwmapi -ld2d1 -ldwrite -lshell32 -lole32 -lbcrypt -lwindowscodecs
 .\supermarket-desktop.exe
 ```
 
@@ -28,11 +59,11 @@ g++ -O2 -std=c++11 -Wall -Wextra -Wpedantic -municode -mwindows -Iinclude -Igui 
 **Windows（PowerShell，MinGW-w64）**
 
 ```powershell
-g++ -std=c++11 -Wall -Wextra -Wpedantic -Iinclude src/main.cpp src/product.cpp src/stock.cpp src/query.cpp src/data_io.cpp -o supermarket.exe
-.\supermarket.exe
+g++ -std=c++11 -Wall -Wextra -Wpedantic -Iinclude src/main.cpp src/product.cpp src/stock.cpp src/query.cpp src/data_io.cpp -o supermarket-v2.exe
+.\supermarket-v2.exe
 ```
 
-Windows 也可以直接运行目录内的 `supermarket.exe`。如果使用 VS Code，请将 MinGW-w64 的 `bin` 目录加入 `PATH`，并在项目根目录按 `Ctrl+Shift+B` 运行构建任务。
+Windows 也可以直接运行目录内的 `supermarket-v2.exe`。如果使用 VS Code，请将 MinGW-w64 的 `bin` 目录加入 `PATH`，并在项目根目录按 `Ctrl+Shift+B` 运行构建任务。
 
 **Linux 或 macOS（终端）**
 
@@ -69,14 +100,14 @@ g++ -std=c++11 -Wall -Wextra -Wpedantic -Iinclude src/main.cpp src/product.cpp s
 - 商品编号唯一，按字符串精确匹配。编号、名称和类别不能为空或只含 ASCII 空白字符，其中也不能包含制表符、回车或换行。
 - 单价用整数分录入和保存，允许范围为 `0` 至 `100000000` 分。例如输入 `300` 表示 `3.00` 元。
 - 库存和预警值允许范围为 `0` 至 `1000000`。库存小于或等于预警值时，该商品会出现在低库存预警中。
-- 新增商品时可以设定初始库存。修改商品只能更改名称、类别、单价和预警值。库存通过出入库操作增减。
+- 新增商品时可以设定初始库存。修改商品可更改名称、类别、单价、预警值及到期日。库存通过出入库操作增减。
 - 出入库数量必须大于零。入库后库存不能超过上限，出库数量不能超过现有库存。
 - 排序只影响显示，主排序值相同时按商品编号升序排列。统计显示商品记录数、库存总数量和库存总金额。库存总金额为各商品单价乘库存后的合计。
 - 随机生成追加到当前商品表。容量不足时整批拒绝，生成的商品编号彼此唯一，也不会与已有编号重复。
 
 ## 导入与保存格式
 
-使用 UTF-8 的制表符分隔文本（TSV）。第一行必须按下列顺序包含 6 列，列之间用实际的 Tab 分隔。参考 [示例数据](data/sample_products.txt)。
+使用 UTF-8 的制表符分隔文本（TSV）。基本格式第一行按下列顺序包含 6 列，列之间用实际的 Tab 分隔。参考 [示例数据](data/sample_products.txt)。
 
 ```text
 id	name	category	price_fen	stock	warning_stock

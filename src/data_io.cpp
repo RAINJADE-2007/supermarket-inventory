@@ -431,7 +431,7 @@ Status loadFromFile(ProductList& list, const std::string& filename) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         std::vector<std::string> fields;
         if (!splitFields(line, fields)) return Status::InvalidInput;
-        
+
 
         Product product;
         if(fields.size()!=(extended?8u:6u)) return Status::InvalidInput;
