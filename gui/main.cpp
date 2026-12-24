@@ -21,6 +21,7 @@
 #include "experiments.h"
 #include "operations_dialogs.h"
 #include "backup_dialog.h"
+#include "persistence.h"
 
 #include <algorithm>
 #include <array>
@@ -904,18 +905,12 @@ private:
 
     Status persistStockChange(const std::string& productId, MovementKind kind, int quantity,const std::string& reason="") {
         if (!inventoryReady || !historyReady || inventoryPath.empty()) return Status::FileError;
-        const ProductList previousList = list;
-        const std::vector<StockMovement> previousMovements = movements;
-        Status status = recordStockMovement(list, movements, productId, kind, quantity,reason);
-        if (status != Status::Ok) return status;
-
-        status = saveToFile(list, inventoryPath);
-        if (status == Status::Ok) status = saveHistory(lossRequests, movements, historyPath);
-        if (status == Status::Ok) return Status::Ok;
-
-        list = previousList;
-        movements = previousMovements;
-        if (saveToFile(previousList, inventoryPath) != Status::Ok)
+        bool rollbackSucceeded = true;
+        const Status status = persistInventoryState(
+            list, lossRequests, movements, inventoryPath, historyPath, true,
+            [&]() { return recordStockMovement(list, movements, productId, kind, quantity, reason); },
+            &rollbackSucceeded);
+        if (!rollbackSucceeded)
             notice = L"历史保存失败，且库存回滚失败，请检查数据文件";
         return status;
     }
@@ -923,13 +918,18 @@ private:
     Status persistLossRequest(const std::string& productId, int quantity,
                               const std::string& reason, int& requestId) {
         if (!inventoryReady || !historyReady) return Status::FileError;
-        const std::vector<LossRequest> previousRequests = lossRequests;
-        const Status status = submitLossRequest(list, lossRequests, productId,
-                                                quantity, reason, requestId);
-        if (status != Status::Ok) return status;
-        const Status saveStatus = saveHistory(lossRequests, movements, historyPath);
-        if (saveStatus != Status::Ok) lossRequests = previousRequests;
-        return saveStatus;
+        const int previousRequestId = requestId;
+        bool rollbackSucceeded = true;
+        const Status status = persistInventoryState(
+            list, lossRequests, movements, inventoryPath, historyPath, false,
+            [&]() {
+                return submitLossRequest(list, lossRequests, productId,
+                                         quantity, reason, requestId);
+            }, &rollbackSucceeded);
+        if (status != Status::Ok) requestId = previousRequestId;
+        if (!rollbackSucceeded)
+            notice = L"历史保存失败，且库存流水回滚失败，请检查历史文件";
+        return status;
     }
 
     void applyControlFonts() {
@@ -1131,6 +1131,9 @@ private:
         const auto slash = path.find_last_of(L"\\/");
         if (loadFromFile(list, utf8(path.substr(0, slash + 1) + L"data\\sample_products.txt"))
                 != Status::Ok) return false;
+        lossRequests.clear();
+        movements.clear();
+        historyReady = false;
         source = L"示例数据";
         dirty = false;
         inventoryReady = false;
@@ -1426,6 +1429,40 @@ private:
                            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES;
     }
 
+    Status replaceImportedInventory(ProductList imported, const std::string& location,
+                                    bool& rollbackSucceeded) {
+        rollbackSucceeded = true;
+        const ProductList previousList = list;
+        const std::vector<LossRequest> previousRequests = lossRequests;
+        const std::vector<StockMovement> previousMovements = movements;
+        const std::string previousPath = inventoryPath;
+
+        list = std::move(imported);
+        lossRequests.clear();
+        movements.clear();
+
+        Status status = saveHistory(lossRequests, movements, historyPath);
+        if (status == Status::Ok)
+            status = saveActiveInventoryPath(location, inventoryPathConfig);
+        if (status == Status::Ok) {
+            inventoryPath = location;
+            inventoryReady = true;
+            historyReady = true;
+            dirty = false;
+            return Status::Ok;
+        }
+
+        list = previousList;
+        lossRequests = previousRequests;
+        movements = previousMovements;
+        if (saveHistory(previousRequests, previousMovements, historyPath) != Status::Ok)
+            rollbackSucceeded = false;
+        if (!previousPath.empty()
+            && saveActiveInventoryPath(previousPath, inventoryPathConfig) != Status::Ok)
+            rollbackSucceeded = false;
+        return status;
+    }
+
     void exchangeFile(bool save) {
         std::array<wchar_t, 32768> path{};
         if (save) {
@@ -1447,15 +1484,43 @@ private:
         const std::string location = utf8(path.data());
         Status status = Status::Ok;
         if (save) {
-            status = saveToFile(list, location);
+            const bool resetHistory = !historyReady;
+            std::vector<LossRequest> previousRequests = lossRequests;
+            std::vector<StockMovement> previousMovements = movements;
+            if (resetHistory) {
+                const Status historyStatus = loadHistory(previousRequests, previousMovements,
+                                                         historyPath);
+                if (historyStatus != Status::Ok && historyStatus != Status::NotFound) {
+                    MessageBoxW(window, L"无法读取原库存流水，未保存新库存。",
+                                L"保存失败", MB_ICONWARNING);
+                    return;
+                }
+            }
+            if (resetHistory) {
+                lossRequests.clear();
+                movements.clear();
+                status = saveHistory(lossRequests, movements, historyPath);
+            }
+            if (status == Status::Ok)
+                status = saveToFile(list, location);
             if (status == Status::Ok)
                 status = saveActiveInventoryPath(location, inventoryPathConfig);
+            if (status != Status::Ok && resetHistory) {
+                lossRequests = previousRequests;
+                movements = previousMovements;
+                if (saveHistory(previousRequests, previousMovements, historyPath) != Status::Ok)
+                    notice = L"保存失败，且原库存流水回滚失败，请检查历史文件";
+            }
         } else {
             ProductList imported;
             status = loadFromFile(imported, location);
-            if (status == Status::Ok)
-                status = saveActiveInventoryPath(location, inventoryPathConfig);
-            if (status == Status::Ok) {list = std::move(imported);resetSteps();}
+            if (status == Status::Ok) {
+                bool rollbackSucceeded = true;
+                status = replaceImportedInventory(std::move(imported), location,
+                                                  rollbackSucceeded);
+                if (!rollbackSucceeded)
+                    notice = L"导入失败，且原库存流水回滚失败，请检查历史文件";
+            }
         }
         if (status != Status::Ok) {
             MessageBoxW(window, statusText(status), save ? L"保存失败" : L"导入失败", MB_ICONWARNING);
@@ -1464,8 +1529,10 @@ private:
         source = path.data() + dialog.nFileOffset;
         inventoryPath = location;
         inventoryReady = true;
+        historyReady = true;
         dirty = false;
-        notice = save ? L"数据已保存" : L"已导入库存数据";
+        resetSteps();
+        notice = save ? L"数据已保存" : L"已导入库存数据，旧库存流水已清空";
         refreshData(!save);
     }
 

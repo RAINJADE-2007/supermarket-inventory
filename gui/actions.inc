@@ -57,13 +57,19 @@
             ProductList incoming;
             if(loadFromFile(incoming,utf8(tmp))!=Status::Ok) code=1;
             else{
-                resetSteps();list=std::move(incoming);dirty=true;inventoryReady=false;
+                resetSteps();
+                list=std::move(incoming);
+                lossRequests.clear();
+                movements.clear();
+                dirty=true;
+                inventoryReady=false;
+                historyReady=false;
                 source=L"Excel 导入";refreshData();
             }
         }
         DeleteFileW(tmp);
         info(code?L"转换失败。请使用本程序导出的表头，检查数据、文件占用及 Python 依赖。":
-            exporting?L"已导出 Excel，包含回收站。":L"导入成功，请先保存为库存文本再进行出入库。");
+            exporting?L"已导出 Excel，包含回收站。":L"导入成功，旧库存流水已清空。请先保存为库存文本再进行出入库。");
     }
     void action(int id){
         pending=-1;

@@ -1,0 +1,1 @@
+type	id	product_id	quantity	reason	status	created_at	reviewed_at	movement_id	movement_type	quantity_before	quantity_after	loss_request_id

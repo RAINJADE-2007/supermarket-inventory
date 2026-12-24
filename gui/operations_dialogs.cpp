@@ -11,6 +11,7 @@
 #include <commctrl.h>
 
 #include "operations_dialogs.h"
+#include "persistence.h"
 
 #include <algorithm>
 #include <string>
@@ -108,32 +109,14 @@ Status decideAndPersist(ProductList& products, std::vector<LossRequest>& request
                         std::vector<StockMovement>& movements, int requestId,
                         bool approve, const std::string& inventoryPath,
                         const std::string& historyPath) {
-    const ProductList oldProducts = products;
-    const std::vector<LossRequest> oldRequests = requests;
-    const std::vector<StockMovement> oldMovements = movements;
-    Status result = approve ? approveLossRequest(products, requests, movements, requestId)
-                            : rejectLossRequest(requests, requestId);
-    if (result != Status::Ok) return result;
-
-    if (approve) {
-        result = saveToFile(products, inventoryPath);
-        if (result != Status::Ok) {
-            products = oldProducts;
-            requests = oldRequests;
-            movements = oldMovements;
-            return result;
-        }
-    }
-    result = saveHistory(requests, movements, historyPath);
-    if (result == Status::Ok) return Status::Ok;
-
-    bool rollbackOk = true;
-    if (approve && saveToFile(oldProducts, inventoryPath) != Status::Ok) rollbackOk = false;
-    if (saveHistory(oldRequests, oldMovements, historyPath) != Status::Ok) rollbackOk = false;
-    products = oldProducts;
-    requests = oldRequests;
-    movements = oldMovements;
-    if (!rollbackOk) {
+    bool rollbackSucceeded = true;
+    const Status result = persistInventoryState(
+        products, requests, movements, inventoryPath, historyPath, approve,
+        [&]() {
+            return approve ? approveLossRequest(products, requests, movements, requestId)
+                           : rejectLossRequest(requests, requestId);
+        }, &rollbackSucceeded);
+    if (!rollbackSucceeded) {
         MessageBoxW(nullptr,
             L"数据文件回滚没有全部成功，请检查商品文件和库存流水文件。",
             L"数据回滚警告", MB_OK | MB_ICONERROR);

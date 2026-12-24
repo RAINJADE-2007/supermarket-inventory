@@ -46,7 +46,7 @@ Windows 用户可运行根目录中的 supermarket-desktop.exe。首次使用可
 ```powershell
 New-Item -ItemType Directory -Path build -Force | Out-Null
 windres -I gui -i gui/windows.rc -o build/inventory-resource.o
-g++ -O2 -std=c++11 -Wall -Wextra -Wpedantic -municode -mwindows -Iinclude -Igui gui/main.cpp gui/surface.cpp gui/operations_dialogs.cpp gui/backup_dialog.cpp src/product.cpp src/stock.cpp src/query.cpp src/data_io.cpp build/inventory-resource.o -o supermarket-desktop.exe -lcomctl32 -lcomdlg32 -lgdi32 -lgdiplus -ldwmapi -ld2d1 -ldwrite -lshell32 -lole32 -lbcrypt -lwindowscodecs
+g++ -O2 -std=c++11 -Wall -Wextra -Wpedantic -municode -mwindows -Iinclude -Igui gui/main.cpp gui/surface.cpp gui/operations_dialogs.cpp gui/backup_dialog.cpp gui/persistence.cpp src/product.cpp src/stock.cpp src/query.cpp src/data_io.cpp build/inventory-resource.o -o supermarket-desktop.exe -lcomctl32 -lcomdlg32 -lgdi32 -lgdiplus -ldwmapi -ld2d1 -ldwrite -lshell32 -lole32 -lbcrypt -lwindowscodecs
 .\supermarket-desktop.exe
 ```
 

@@ -1,0 +1,4 @@
+SUPERMARKET_BACKUP_V1
+inventory.tsv	1283	51e1912fabac268e
+history.tsv	545	d2d6a7c9796e8a02
+active_path.txt	49	9457d3572466ac2d
